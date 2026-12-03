@@ -2,46 +2,52 @@
 <div style="margin-top: var(--uvy-space-4);">
   <p class="uvy-count">Showing {{len .Result.Items}} of {{.Result.TotalCount}} domains (page {{.Result.Page}} of {{.Result.TotalPages}})</p>
   {{if .Result.Items}}
-  <div class="table-wrap" role="region" tabindex="0" aria-label="Surveyed domains">
+  <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum enabled domains">
     <table class="uvy-table--compact uvy-table--interactive">
       <thead>
         <tr>
-          <th class="num">Rank</th>
           <th>Domain</th>
-          <th>Status</th>
           <th>TLS</th>
-          <th>Supported PQ Algorithms</th>
+          {{if eq .Filter.View "sig"}}
           <th>Leaf Signature</th>
+          <th>Supported PQ Key Exchange</th>
+          {{else}}
+          <th>Supported PQ Key Exchange</th>
+          <th>Leaf Signature</th>
+          {{end}}
           <th>Issuer</th>
-          <th>Last Scanned</th>
+          <th>Last Observed</th>
         </tr>
       </thead>
       <tbody>
         {{range .Result.Items}}
         <tr>
-          <td class="num">{{if .ToplistRank.Valid}}#{{.ToplistRank.Int32}}{{else}}—{{end}}</td>
           <td class="pqo-mono">
             <a href="/domain/{{.Host}}">{{.Host}}</a>
             {{if .UsedWWFallback}}<span class="pqo-sub">via {{.EffectiveHost}}</span>{{end}}
           </td>
-          <td><span class="uvy-status {{statusBadgeClass .CurrentStatus}}">{{statusLabel .CurrentStatus}}</span></td>
           <td class="pqo-mono">{{if .TLSVersion}}{{.TLSVersion}}{{else}}—{{end}}</td>
+          {{if eq $.Filter.View "sig"}}
           <td>
-            {{if eq .CurrentStatus "ok"}}
-              {{if .SupportedPQKex}}
-                <div class="pqo-alg-list">
-                  {{range .SupportedPQKex}}
-                  <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
-                  {{end}}
-                </div>
-                {{if ne .PQProbeStatus "complete"}}<span class="pqo-sub">probing remaining…</span>{{end}}
-              {{else if eq .PQProbeStatus "complete"}}
-                <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
-              {{else}}
-                <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
-                <span class="pqo-sub">PQ probes pending</span>
+            <span class="uvy-status {{sigBadgeClass .ChainSigPQClass}} pqo-mono">{{.LeafSigAlg}}</span>
+            <span class="pqo-sub">{{.LeafKeyAlg}}</span>
+          </td>
+          <td>
+            {{if .SupportedPQKex}}
+            <div class="pqo-alg-list">
+              {{range .SupportedPQKex}}
+              <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
               {{end}}
+            </div>
             {{else}}—{{end}}
+          </td>
+          {{else}}
+          <td>
+            <div class="pqo-alg-list">
+              {{range .SupportedPQKex}}
+              <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
+              {{end}}
+            </div>
           </td>
           <td>
             {{if .LeafSigAlg}}
@@ -49,6 +55,7 @@
               <span class="pqo-sub">{{.LeafKeyAlg}}</span>
             {{else}}—{{end}}
           </td>
+          {{end}}
           <td>{{if .IssuerOrg}}{{.IssuerOrg}}{{else}}—{{end}}</td>
           <td class="pqo-mono">{{fmtNullTime .LastScannedAt}}</td>
         </tr>
@@ -61,21 +68,27 @@
   <nav class="uvy-pagination" aria-label="Pagination" style="margin-top: var(--uvy-space-4);">
     {{if gt .Result.Page 1}}
     <a class="uvy-button uvy-button--quiet uvy-button--small"
-       href="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
-       hx-get="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
+       href="/domains?view={{.Filter.View}}&q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&page={{sub .Result.Page 1}}"
+       hx-get="/domains?view={{.Filter.View}}&q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&page={{sub .Result.Page 1}}"
        hx-target="#domains-table-container" hx-push-url="true">Previous</a>
     {{end}}
     <span class="uvy-count">Page {{.Result.Page}} / {{.Result.TotalPages}}</span>
     {{if lt .Result.Page .Result.TotalPages}}
     <a class="uvy-button uvy-button--quiet uvy-button--small"
-       href="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
-       hx-get="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
+       href="/domains?view={{.Filter.View}}&q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&page={{add .Result.Page 1}}"
+       hx-get="/domains?view={{.Filter.View}}&q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&page={{add .Result.Page 1}}"
        hx-target="#domains-table-container" hx-push-url="true">Next</a>
     {{end}}
   </nav>
   {{end}}
   {{else}}
-  <div class="uvy-empty"><p>No matching domains found.</p></div>
+  <div class="uvy-empty">
+    {{if eq .Filter.View "sig"}}
+    <p>No domains with post-quantum certificate signatures have been observed yet.</p>
+    {{else}}
+    <p>No matching domains found.</p>
+    {{end}}
+  </div>
   {{end}}
 </div>
 {{end}}

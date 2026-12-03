@@ -32,3 +32,4 @@
 - Pair every CLI flag with an environment variable and document it in `docs/`.
 - Never modify released migration files; add a new numbered migration pair, bump `db.ExpectedVersion`, and update `db/schema.sql`.
 - Never make live network or database calls in unit tests.
+- **Public UI copy**: Keep all web portal text focused on the visitor-facing product and survey findings. Do not expose internal implementation details, queue/worker mechanics, probing state internals, or development/feature scaffolding ("how the sausage is made") in public HTML templates—document operational and architectural details in `docs/` instead.

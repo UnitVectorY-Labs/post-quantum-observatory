@@ -1,31 +1,31 @@
 {{define "content"}}
 <div class="uvy-page-header">
   <h1>Post Quantum TLS Survey</h1>
-  <p class="uvy-lead">Tracking which post-quantum key exchange algorithms and certificate signatures are supported across popular domains on the Internet.</p>
+  <p class="uvy-lead">Measuring post-quantum key exchange and certificate signature adoption across the Internet.</p>
 </div>
 
 <div class="uvy-stack">
   {{with .Stats}}
   <dl class="uvy-stats">
     <div>
-      <dt>Top Domains Tracked</dt>
-      <dd>{{.Toplist.TotalDomains}}</dd>
-      <dd class="pqo-sub">{{.Toplist.ReachableDomains}} reachable · {{.Toplist.ProbedDomains}} fully PQ-probed</dd>
+      <dt>Surveyed Domains</dt>
+      <dd>{{.Toplist.ReachableDomains}}</dd>
+      <dd class="pqo-sub">{{.Toplist.UniqueLeafCerts}} unique leaf certificates</dd>
     </div>
     <div>
-      <dt>Any PQ Key Exchange</dt>
+      <dt>Post-Quantum Key Exchange</dt>
       <dd>{{pct .Toplist.PQKexPct}}</dd>
-      <dd class="pqo-sub">{{.Toplist.PQKexDomains}} of {{.Toplist.ReachableDomains}} · {{.Toplist.HybridPQKexDomains}} hybrid · {{.Toplist.PurePQKexDomains}} pure</dd>
+      <dd class="pqo-sub">{{.Toplist.PQKexDomains}} domains · {{.Toplist.HybridPQKexDomains}} hybrid · {{.Toplist.PurePQKexDomains}} pure</dd>
     </div>
     <div>
-      <dt>PQ Key Exchange (Unique Cert)</dt>
+      <dt>PQ Key Exchange (Unique Certs)</dt>
       <dd>{{pct .Toplist.UniqueCertPQKexPct}}</dd>
-      <dd class="pqo-sub">{{.Toplist.UniqueCertsPQKex}} of {{.Toplist.UniqueLeafCerts}} unique certs</dd>
+      <dd class="pqo-sub">{{.Toplist.UniqueCertsPQKex}} of {{.Toplist.UniqueLeafCerts}} certificates</dd>
     </div>
     <div>
-      <dt>PQ Certificate Signatures</dt>
+      <dt>Post-Quantum Signatures</dt>
       <dd>{{pct .Toplist.PQSigPct}}</dd>
-      <dd class="pqo-sub">{{.Toplist.PQSigDomains}} of {{.Toplist.ReachableDomains}} reachable</dd>
+      <dd class="pqo-sub">{{.Toplist.PQSigDomains}} of {{.Toplist.ReachableDomains}} domains</dd>
     </div>
   </dl>
 
@@ -41,20 +41,20 @@
       </div>
       <label class="uvy-check">
         <input type="checkbox" name="public_consent">
-        <span>List publicly in browse directory</span>
+        <span>Allow listing in public directory if post-quantum is supported</span>
       </label>
       <button class="uvy-button uvy-button--primary" type="submit">Inspect TLS</button>
     </form>
-    <p class="uvy-hint">On-demand inspections test each post-quantum key exchange algorithm individually with paced TLS 1.3 connections and record the full certificate chain. Submitted domains only appear in the public browse list if you opt in.</p>
+    <p class="uvy-hint">Test which post-quantum key exchange and certificate signature algorithms a domain supports.</p>
     <div id="quick-inspect-result"></div>
   </section>
 
   <section class="uvy-panel">
     <div class="uvy-panel__header">
-      <h2>Post-Quantum Key Exchange Algorithm Support</h2>
-      <span class="uvy-count">Top domains · independent per-algorithm probes</span>
+      <h2>Post-Quantum Key Exchange Support by Algorithm</h2>
+      <a class="uvy-button uvy-button--quiet uvy-button--small" href="/domains?view=kex">Browse PQ domains</a>
     </div>
-    <p class="uvy-hint">Each reachable TLS 1.3 domain is probed separately for every post-quantum key exchange group over staggered connections. Because a single site can support multiple algorithms, percentages are calculated independently out of domains probed for that algorithm and do not sum to 100%.</p>
+    <p class="uvy-hint">A domain can support multiple post-quantum key exchange algorithms at the same time, so percentages are calculated independently for each algorithm and do not sum to 100%.</p>
     {{if .PQAlgorithmSupport}}
     <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum key exchange algorithm support">
       <table class="uvy-table--compact">
@@ -62,7 +62,7 @@
           <tr>
             <th>Algorithm</th>
             <th>Class</th>
-            <th class="num">Supported / Probed</th>
+            <th class="num">Domains</th>
             <th class="num">Unique Certs</th>
             <th class="pqo-bar-cell">Adoption</th>
           </tr>
@@ -70,13 +70,13 @@
         <tbody>
           {{range .PQAlgorithmSupport}}
           <tr>
-            <td class="pqo-mono"><a href="/domains?alg={{.Algorithm}}&source=toplist">{{.Algorithm}}</a></td>
+            <td class="pqo-mono"><a href="/domains?view=kex&alg={{.Algorithm}}">{{.Algorithm}}</a></td>
             <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
             <td class="num">
-              {{.SupportedCount}} / {{.ProbedCount}} <span class="pqo-sub">{{pct .SupportPct}}{{if gt .PendingCount 0}} · {{.PendingCount}} pending{{end}}</span>
+              {{.SupportedCount}} <span class="pqo-sub">{{pct .SupportPct}}</span>
             </td>
             <td class="num">
-              {{.UniqueCerts}} / {{.ProbedCerts}} <span class="pqo-sub">{{pct .CertSupportPct}}</span>
+              {{.UniqueCerts}} <span class="pqo-sub">{{pct .CertSupportPct}}</span>
             </td>
             <td class="pqo-bar-cell">
               <div class="pqo-bar-track">
@@ -89,7 +89,7 @@
       </table>
     </div>
     {{else}}
-    <div class="uvy-empty"><p>No domains probed yet. The background worker is scheduling staggered PQ probes.</p></div>
+    <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
     {{end}}
   </section>
 
@@ -97,9 +97,9 @@
   <section class="uvy-panel">
     <div class="uvy-panel__header">
       <h2>Supported PQ Algorithm Combinations</h2>
-      <span class="uvy-count">{{.Toplist.ProbedDomains}} fully probed reachable top domains</span>
+      <span class="uvy-count">Mutually exclusive sets</span>
     </div>
-    <p class="uvy-hint">Mutually exclusive algorithm sets observed across domains where all four post-quantum probes have completed (sums to 100%).</p>
+    <p class="uvy-hint">Exact combinations of post-quantum key exchange algorithms observed together on surveyed domains.</p>
     <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum algorithm combinations">
       <table class="uvy-table--compact">
         <thead>
@@ -143,7 +143,6 @@
     <section class="uvy-panel">
       <div class="uvy-panel__header">
         <h2>Default Negotiated Key Exchange</h2>
-        <span class="uvy-count">Baseline handshake</span>
       </div>
       {{if .KeyExchanges}}
       <div class="table-wrap" role="region" tabindex="0" aria-label="Default negotiated key exchange breakdown">
@@ -175,14 +174,14 @@
         </table>
       </div>
       {{else}}
-      <div class="uvy-empty"><p>No reachable domains scanned yet. The background worker is crawling the domain list.</p></div>
+      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
       {{end}}
     </section>
 
     <section class="uvy-panel">
       <div class="uvy-panel__header">
         <h2>Leaf Certificate Signatures</h2>
-        <span class="uvy-count">Top domains</span>
+        <a class="uvy-button uvy-button--quiet uvy-button--small" href="/domains?view=sig">Browse PQ signatures</a>
       </div>
       {{if .LeafSignatures}}
       <div class="table-wrap" role="region" tabindex="0" aria-label="Leaf certificate signature breakdown">
@@ -212,7 +211,7 @@
         </table>
       </div>
       {{else}}
-      <div class="uvy-empty"><p>Waiting for scan results.</p></div>
+      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
       {{end}}
     </section>
   </div>
@@ -248,13 +247,13 @@
         </table>
       </div>
       {{else}}
-      <div class="uvy-empty"><p>Waiting for scan results.</p></div>
+      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
       {{end}}
     </section>
 
     <section class="uvy-panel">
       <div class="uvy-panel__header">
-        <h2>TLS Versions &amp; Reachability</h2>
+        <h2>TLS Versions</h2>
       </div>
       {{if .TLSVersions}}
       <div class="table-wrap" role="region" tabindex="0" aria-label="TLS version breakdown">
@@ -281,29 +280,8 @@
           </tbody>
         </table>
       </div>
-      {{end}}
-      {{if .ErrorBreakdown}}
-      <h3 style="margin-top: var(--uvy-space-4);">Unreachable / Error Breakdown ({{.Toplist.UnreachableDomains}})</h3>
-      <div class="table-wrap" role="region" tabindex="0" aria-label="Error breakdown">
-        <table class="uvy-table--compact">
-          <thead>
-            <tr>
-              <th>Category</th>
-              <th class="num">Domains</th>
-              <th class="num">Share of Errors</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{range .ErrorBreakdown}}
-            <tr>
-              <td><span class="uvy-status uvy-status--danger">{{statusLabel .Label}}</span></td>
-              <td class="num">{{.Count}}</td>
-              <td class="num">{{pct .Percent}}</td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
+      {{else}}
+      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
       {{end}}
     </section>
   </div>
@@ -314,7 +292,7 @@
       <h2>Shared Certificate Concentration</h2>
       <span class="uvy-count">{{.Toplist.UniqueLeafCerts}} unique leaf certs across {{.Toplist.ReachableDomains}} domains</span>
     </div>
-    <p class="uvy-hint">Large multi-SAN certificates shared across hosting providers and CDNs can skew domain-level counts. The table below highlights the most widely shared leaf certificates observed in the top-domain survey.</p>
+    <p class="uvy-hint">Large multi-SAN certificates shared across hosting providers and CDNs can skew domain-level counts. The table below highlights the most widely shared leaf certificates observed in the survey.</p>
     <div class="table-wrap" role="region" tabindex="0" aria-label="Top shared certificates">
       <table class="uvy-table--compact">
         <thead>
@@ -323,7 +301,7 @@
             <th>Issuer Org</th>
             <th>Key / Signature</th>
             <th class="num">SANs</th>
-            <th class="num">Surveyed Domains</th>
+            <th class="num">Domains</th>
           </tr>
         </thead>
         <tbody>
@@ -342,34 +320,35 @@
   </section>
   {{end}}
 
+  {{if gt .Submissions.TotalDomains 0}}
   <section class="uvy-panel">
     <div class="uvy-panel__header">
-      <h2>Community Submissions (Separate Aggregate)</h2>
-      <span class="uvy-count">Excluded from top-domain survey totals</span>
+      <h2>Community Inspections</h2>
+      <span class="uvy-count">User-submitted domains</span>
     </div>
     <dl class="uvy-stats">
       <div>
-        <dt>Submitted Domains</dt>
-        <dd>{{.Submissions.TotalDomains}}</dd>
-        <dd class="pqo-sub">{{.Submissions.ReachableDomains}} reachable · {{.Submissions.UnreachableDomains}} unreachable</dd>
+        <dt>Inspected Domains</dt>
+        <dd>{{.Submissions.ReachableDomains}}</dd>
+        <dd class="pqo-sub">{{.Submissions.TotalDomains}} total submitted</dd>
       </div>
       <div>
-        <dt>Any PQ Key Exchange</dt>
+        <dt>Post-Quantum Key Exchange</dt>
         <dd>{{pct .Submissions.PQKexPct}}</dd>
         <dd class="pqo-sub">{{.Submissions.PQKexDomains}} domains</dd>
       </div>
       <div>
-        <dt>PQ Signatures</dt>
+        <dt>Post-Quantum Signatures</dt>
         <dd>{{pct .Submissions.PQSigPct}}</dd>
         <dd class="pqo-sub">{{.Submissions.PQSigDomains}} domains</dd>
       </div>
       <div>
-        <dt>Worker Queue</dt>
-        <dd>{{.QueuePending}} on-demand</dd>
-        <dd class="pqo-sub">{{.PendingKexProbes}} staggered probes · Last scan: {{fmtNullTime .LastScanTime}}</dd>
+        <dt>Last Updated</dt>
+        <dd style="font-size: var(--uvy-text-base);">{{fmtNullTime .LastScanTime}}</dd>
       </div>
     </dl>
   </section>
+  {{end}}
   {{end}}
 </div>
 {{end}}

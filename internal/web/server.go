@@ -171,11 +171,11 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 			case scanner.ProbeStatusSupported:
 				return "Supported"
 			case scanner.ProbeStatusUnsupported:
-				return "Unsupported"
+				return "Not Supported"
 			case scanner.ProbeStatusPending:
-				return "Scheduled"
+				return "Pending"
 			case scanner.ProbeStatusError:
-				return "Probe Error"
+				return "Unavailable"
 			default:
 				return s
 			}
@@ -347,13 +347,15 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	if page < 1 {
 		page = 1
 	}
+	view := strings.TrimSpace(q.Get("view"))
+	if view != "sig" {
+		view = "kex"
+	}
 	filter := db.DomainListFilter{
+		View:        view,
 		Query:       strings.TrimSpace(q.Get("q")),
 		KexClass:    strings.TrimSpace(q.Get("kex")),
 		PQAlgorithm: strings.TrimSpace(q.Get("alg")),
-		SigPQ:       strings.TrimSpace(q.Get("sig")),
-		TLSVersion:  strings.TrimSpace(q.Get("tls")),
-		Status:      strings.TrimSpace(q.Get("status")),
 		Source:      strings.TrimSpace(q.Get("source")),
 		Page:        page,
 		PageSize:    50,

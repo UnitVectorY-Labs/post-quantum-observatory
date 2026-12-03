@@ -9,9 +9,8 @@
 <div class="uvy-page-header">
   <h1 class="pqo-mono">{{.Host}}</h1>
   <p class="uvy-lead">
-    {{if .ToplistRank.Valid}}Top-domain rank #{{.ToplistRank.Int32}} · {{end}}
-    {{if .UsedWWFallback}}Scanned via <code class="pqo-mono">{{.EffectiveHost}}</code> (apex fallback) · {{end}}
-    Last scanned {{fmtNullTime .LastScannedAt}}
+    {{if .UsedWWFallback}}Observed via <code class="pqo-mono">{{.EffectiveHost}}</code> · {{end}}
+    Last observed {{fmtNullTime .LastScannedAt}}
   </p>
 </div>
 
@@ -22,20 +21,18 @@
       <form method="post" action="/inspect" hx-post="/inspect" hx-target="#rescan-result" hx-swap="innerHTML">
         <input type="hidden" name="domain" value="{{.Host}}">
         {{if .PublicConsent}}<input type="hidden" name="public_consent" value="true">{{end}}
-        <button class="uvy-button uvy-button--quiet uvy-button--small" type="submit">Request Rescan</button>
+        <button class="uvy-button uvy-button--quiet uvy-button--small" type="submit">Refresh</button>
       </form>
     </div>
     <div id="rescan-result"></div>
 
     {{if eq .CurrentStatus "ok"}}
     <dl class="uvy-kv">
-      <dt>Reachability</dt>
-      <dd><span class="uvy-status uvy-status--ok">Reachable</span></dd>
-      <dt>Scanned Endpoint</dt>
+      <dt>Endpoint</dt>
       <dd class="pqo-mono">{{.EffectiveHost}}:443</dd>
       <dt>TLS Version</dt>
       <dd class="pqo-mono">{{.TLSVersion}}</dd>
-      <dt>Supported PQ KEX</dt>
+      <dt>Supported PQ Key Exchange</dt>
       <dd>
         {{if .SupportedPQKex}}
         <div class="pqo-alg-list">
@@ -46,9 +43,8 @@
         {{else}}
         <span class="uvy-status uvy-status--warn">None</span>
         {{end}}
-        {{if ne .PQProbeStatus "complete"}}<span class="pqo-sub">PQ algorithm probing: {{.PQProbeStatus}}</span>{{end}}
       </dd>
-      <dt>Default Negotiated KEX</dt>
+      <dt>Default Negotiated Key Exchange</dt>
       <dd>
         <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{kexLabel .KexPQClass}}</span>
         <span class="pqo-mono">{{.KeyExchange}}</span>
@@ -69,13 +65,10 @@
       <dt>Shared Certificate</dt>
       <dd>Leaf certificate is shared by <strong>{{.SharedCertCount}}</strong> surveyed domains</dd>
       {{end}}
-      <dt>Total Scans</dt>
-      <dd>{{.TotalScans}} · Next scheduled: {{fmtNullTime .NextScanAt}}</dd>
     </dl>
     {{else}}
     <div class="uvy-alert uvy-alert--danger">
       <p><strong>{{statusLabel .CurrentStatus}}</strong>{{if .CurrentError}}: {{.CurrentError}}{{end}}</p>
-      <p class="uvy-hint">Consecutive failures: {{.ConsecutiveFailures}} · Next retry scheduled: {{fmtNullTime .NextScanAt}}</p>
     </div>
     {{end}}
   </section>
@@ -83,18 +76,17 @@
   {{if .KexSupport}}
   <section class="uvy-panel">
     <div class="uvy-panel__header">
-      <h2>Post-Quantum Key Exchange Support Matrix</h2>
-      <span class="uvy-count">Probed individually via TLS 1.3</span>
+      <h2>Post-Quantum Key Exchange Support</h2>
     </div>
-    <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum key exchange support matrix">
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum key exchange support">
       <table class="uvy-table--compact">
         <thead>
           <tr>
             <th>Algorithm</th>
             <th>Class</th>
-            <th>Support</th>
+            <th>Status</th>
             <th>HRR</th>
-            <th>Last Probed</th>
+            <th>Last Checked</th>
           </tr>
         </thead>
         <tbody>
@@ -104,12 +96,9 @@
             <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
             <td>
               <span class="uvy-status {{probeStatusBadgeClass .Status}}">{{probeStatusLabel .Status}}</span>
-              {{if and (eq .Status "error") .ErrorMessage}}<span class="pqo-sub">{{.ErrorMessage}}</span>{{end}}
             </td>
             <td>{{if .Supported}}{{if .HelloRetryRequest}}<span class="uvy-badge">HRR</span>{{else}}No{{end}}{{else}}—{{end}}</td>
-            <td class="pqo-mono">
-              {{if .LastProbedAt.Valid}}{{fmtNullTime .LastProbedAt}}{{else if .NextProbeAt.Valid}}Scheduled {{fmtNullTime .NextProbeAt}}{{else}}—{{end}}
-            </td>
+            <td class="pqo-mono">{{fmtNullTime .LastProbedAt}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -158,7 +147,6 @@
   <section class="uvy-panel">
     <div class="uvy-panel__header">
       <h2>Observed Algorithm History</h2>
-      <span class="uvy-count">{{len .History}} change interval(s)</span>
     </div>
     {{if .History}}
     <div class="table-wrap" role="region" tabindex="0" aria-label="Algorithm history">
@@ -169,10 +157,9 @@
             <th>Last Seen</th>
             <th>Status</th>
             <th>TLS</th>
-            <th>Supported PQ KEX</th>
+            <th>Supported PQ Key Exchange</th>
             <th>Default KEX</th>
             <th>Leaf Signature</th>
-            <th class="num">Scans</th>
           </tr>
         </thead>
         <tbody>
@@ -185,7 +172,6 @@
             <td class="pqo-mono">{{if .SupportedPQKex}}{{joinAlgs .SupportedPQKex}}{{else}}None{{end}}</td>
             <td class="pqo-mono">{{if .KeyExchange}}{{.KeyExchange}}{{else}}—{{end}}</td>
             <td class="pqo-mono">{{if .LeafSigAlg}}{{.LeafSigAlg}}{{else}}—{{end}}</td>
-            <td class="num">{{.SeenCount}}</td>
           </tr>
           {{end}}
         </tbody>

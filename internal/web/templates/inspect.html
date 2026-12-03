@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="uvy-page-header">
   <h1>Inspect a Domain</h1>
-  <p class="uvy-lead">Queue a live TLS handshake inspection to evaluate post-quantum key exchange and certificate signature algorithms.</p>
+  <p class="uvy-lead">Check a domain's TLS configuration for post-quantum key exchange and certificate signature support.</p>
 </div>
 
 <div class="uvy-stack">
@@ -10,19 +10,19 @@
       <div class="uvy-field">
         <label for="domain-input">Domain or URL</label>
         <input id="domain-input" name="domain" type="text" class="uvy-input--mono" value="{{.InitialHost}}" placeholder="e.g. cloudflare.com or https://www.example.com" required>
-        <p class="uvy-hint">Full hostnames including subdomains are preserved. Bare apex domains fall back to <code>www.</code> if the apex does not answer HTTPS.</p>
+        <p class="uvy-hint">Enter a hostname or URL. Bare apex domains automatically fall back to <code>www.</code> if the apex does not answer HTTPS.</p>
       </div>
       <label class="uvy-check">
         <input type="checkbox" name="public_consent">
-        <span>Include this domain in the public browse directory</span>
+        <span>Allow listing in the public directory if post-quantum algorithms are supported</span>
       </label>
       <div class="uvy-alert">
-        <p><strong>Data disclosure:</strong> All submitted domains are scanned by the background worker, stored in the database with their TLS algorithm history, and included in the separate community submissions aggregate statistics. Unless you check the box above, submitted domains are excluded from the public browse list.</p>
+        <p><strong>Data notice:</strong> Inspected domains and their observed TLS algorithms are stored for aggregate reporting. Submitted domains are only listed in the public directory if post-quantum cryptography is supported and you opt in above.</p>
       </div>
       <div class="uvy-actions">
-        <button class="uvy-button uvy-button--primary" type="submit">Queue Inspection</button>
+        <button class="uvy-button uvy-button--primary" type="submit">Inspect Domain</button>
         {{if gt .RateLimit 0}}
-        <span class="uvy-count">Rate limit: {{.RateLimit}} submissions per {{.RateWindow}}</span>
+        <span class="uvy-count">Limit: {{.RateLimit}} inspections per {{.RateWindow}}</span>
         {{end}}
       </div>
     </form>

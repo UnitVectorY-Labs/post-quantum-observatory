@@ -9,14 +9,14 @@
   <div class="pqo-poll-box">
     <span class="uvy-spinner" aria-hidden="true"></span>
     <div>
-      <p><strong>Scanning <span class="pqo-mono">{{.Host}}</span>...</strong></p>
-      <p class="uvy-hint">Probing TLS baseline and post-quantum key exchange algorithms (job #{{.JobID}} · status: {{.Status}}). This panel updates automatically.</p>
+      <p><strong>Inspecting <span class="pqo-mono">{{.Host}}</span>...</strong></p>
+      <p class="uvy-hint">Testing post-quantum key exchange and certificate signature algorithms. Results will appear automatically.</p>
     </div>
   </div>
 </div>
 {{else if eq .Status "failed"}}
 <div class="uvy-alert uvy-alert--danger" style="margin-top: var(--uvy-space-4);">
-  <p>Scan job #{{.JobID}} for <span class="pqo-mono">{{.Host}}</span> failed: {{.ErrorMessage}}</p>
+  <p>Inspection for <span class="pqo-mono">{{.Host}}</span> failed: {{.ErrorMessage}}</p>
 </div>
 {{else if .Domain}}
 <section class="uvy-panel" style="margin-top: var(--uvy-space-4);">
@@ -31,7 +31,7 @@
     <dd class="pqo-mono">{{.Domain.EffectiveHost}}:443{{if .Domain.UsedWWFallback}} (www fallback){{end}}</dd>
     <dt>TLS Version</dt>
     <dd class="pqo-mono">{{.Domain.TLSVersion}}</dd>
-    <dt>Supported PQ KEX</dt>
+    <dt>Supported PQ Key Exchange</dt>
     <dd>
       {{if .Domain.SupportedPQKex}}
       <div class="pqo-alg-list">
@@ -43,7 +43,7 @@
       <span class="uvy-status uvy-status--warn">None</span>
       {{end}}
     </dd>
-    <dt>Default Negotiated KEX</dt>
+    <dt>Default Negotiated Key Exchange</dt>
     <dd><span class="uvy-status {{kexBadgeClass .Domain.KexPQClass}}">{{kexLabel .Domain.KexPQClass}}</span> <span class="pqo-mono">{{.Domain.KeyExchange}}</span></dd>
     <dt>Certificate Signatures</dt>
     <dd><span class="uvy-status {{sigBadgeClass .Domain.ChainSigPQClass}}">{{sigLabel .Domain.ChainSigPQClass}}</span> <span class="pqo-mono">{{.Domain.LeafSigAlg}} ({{.Domain.LeafKeyAlg}})</span></dd>

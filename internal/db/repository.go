@@ -167,14 +167,12 @@ type DashboardStats struct {
 	LastScanTime       sql.NullTime
 }
 
-// DomainListFilter filters the public browse directory.
+// DomainListFilter filters the public post-quantum browse directory.
 type DomainListFilter struct {
+	View        string // "kex" (default) or "sig"
 	Query       string
 	KexClass    string
 	PQAlgorithm string
-	SigPQ       string
-	TLSVersion  string
-	Status      string
 	Source      string
 	Page        int
 	PageSize    int
@@ -1392,7 +1390,9 @@ func (r *Repository) queryBreakdown(ctx context.Context, query string, totalDoma
 	return out, nil
 }
 
-// BrowseDomains returns paginated public domains (toplist + opt-in public submissions).
+// BrowseDomains returns paginated public domains observed supporting post-quantum
+// cryptography, separated into key exchange ("kex", default) and certificate
+// signatures ("sig") views.
 func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*DomainListResult, error) {
 	if f.Page < 1 {
 		f.Page = 1
@@ -1400,52 +1400,35 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 	if f.PageSize <= 0 || f.PageSize > 100 {
 		f.PageSize = 50
 	}
+	if f.View != "sig" {
+		f.View = "kex"
+	}
 
-	where := []string{"d.is_public = TRUE"}
+	where := []string{"d.is_public = TRUE", "d.current_status = 'ok'"}
 	args := []any{}
 	argIdx := 1
+
+	if f.View == "sig" {
+		where = append(where, "p.chain_sig_pq_class IN ('pure_pq', 'partial_pq')")
+	} else {
+		where = append(where, "d.has_pq_kex = TRUE")
+		switch f.KexClass {
+		case "hybrid_pq":
+			where = append(where, "d.has_hybrid_pq_kex = TRUE")
+		case "pure_pq":
+			where = append(where, "d.has_pure_pq_kex = TRUE")
+		}
+		if f.PQAlgorithm != "" {
+			where = append(where, fmt.Sprintf("$%d = ANY(d.supported_pq_kex)", argIdx))
+			args = append(args, f.PQAlgorithm)
+			argIdx++
+		}
+	}
 
 	if q := strings.TrimSpace(strings.ToLower(f.Query)); q != "" {
 		where = append(where, fmt.Sprintf("(d.host LIKE $%d OR d.effective_host LIKE $%d)", argIdx, argIdx))
 		args = append(args, "%"+q+"%")
 		argIdx++
-	}
-	switch f.KexClass {
-	case "pq":
-		where = append(where, "d.has_pq_kex = TRUE")
-	case "hybrid_pq":
-		where = append(where, "d.has_hybrid_pq_kex = TRUE")
-	case "pure_pq":
-		where = append(where, "d.has_pure_pq_kex = TRUE")
-	case "classical":
-		where = append(where, "d.has_pq_kex = FALSE AND p.kex_pq_class = 'classical'")
-	case "legacy":
-		where = append(where, "d.has_pq_kex = FALSE AND p.kex_pq_class = 'legacy'")
-	}
-	if f.PQAlgorithm == "none" {
-		where = append(where, "d.current_status = 'ok' AND d.has_pq_kex = FALSE")
-	} else if f.PQAlgorithm != "" {
-		where = append(where, fmt.Sprintf("$%d = ANY(d.supported_pq_kex)", argIdx))
-		args = append(args, f.PQAlgorithm)
-		argIdx++
-	}
-	if f.SigPQ == "pq" {
-		where = append(where, "p.chain_sig_pq_class IN ('pure_pq', 'partial_pq')")
-	} else if f.SigPQ == "classical" {
-		where = append(where, "p.chain_sig_pq_class = 'classical'")
-	}
-	if f.TLSVersion != "" {
-		where = append(where, fmt.Sprintf("p.tls_version = $%d", argIdx))
-		args = append(args, f.TLSVersion)
-		argIdx++
-	}
-	switch f.Status {
-	case "ok", "pending":
-		where = append(where, fmt.Sprintf("d.current_status = $%d", argIdx))
-		args = append(args, f.Status)
-		argIdx++
-	case "error":
-		where = append(where, "d.current_status NOT IN ('ok', 'pending')")
 	}
 	switch f.Source {
 	case "toplist":
