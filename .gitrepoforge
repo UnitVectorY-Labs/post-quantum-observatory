@@ -1,0 +1,23 @@
+name: "post-quantum-observatory"
+default_branch: "main"
+config:
+  description: "Surveys TLS post-quantum key exchange and signature algorithm adoption across popular domains on the Internet."
+  license: "MIT"
+  language: "go"
+  release: "docker-go"
+  release_github: false
+  status: "active"
+  justfile: true
+  docs:
+    enabled: true
+  gitignore:
+    - ".env"
+  justfile_extra: |
+    set dotenv-load := true
+
+    serve:
+      go run . serve-web
+
+    worker:
+      go run . worker
+  osv: sarif
