@@ -388,16 +388,30 @@ func (r *Repository) RecoverStaleJobs(ctx context.Context) error {
 }
 
 // NextDueToplistDomain returns the next single toplist domain due for scanning.
-func (r *Repository) NextDueToplistDomain(ctx context.Context) (*DueDomain, error) {
+// If maxRank > 0, only domains with toplist_rank <= maxRank are considered.
+func (r *Repository) NextDueToplistDomain(ctx context.Context, maxRank int) (*DueDomain, error) {
 	d := &DueDomain{}
-	err := r.db.QueryRowContext(ctx, `
-		SELECT id, host
-		FROM domains
-		WHERE is_toplist = TRUE
-		  AND (next_scan_at IS NULL OR next_scan_at <= NOW())
-		ORDER BY next_scan_at ASC NULLS FIRST, toplist_rank ASC NULLS LAST, id ASC
-		LIMIT 1
-	`).Scan(&d.ID, &d.Host)
+	var err error
+	if maxRank > 0 {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT id, host
+			FROM domains
+			WHERE is_toplist = TRUE
+			  AND toplist_rank <= $1
+			  AND (next_scan_at IS NULL OR next_scan_at <= NOW())
+			ORDER BY next_scan_at ASC NULLS FIRST, toplist_rank ASC NULLS LAST, id ASC
+			LIMIT 1
+		`, maxRank).Scan(&d.ID, &d.Host)
+	} else {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT id, host
+			FROM domains
+			WHERE is_toplist = TRUE
+			  AND (next_scan_at IS NULL OR next_scan_at <= NOW())
+			ORDER BY next_scan_at ASC NULLS FIRST, toplist_rank ASC NULLS LAST, id ASC
+			LIMIT 1
+		`).Scan(&d.ID, &d.Host)
+	}
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

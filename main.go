@@ -140,6 +140,7 @@ func newRootCmd() *cobra.Command {
 					IdleInterval:   envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
 					RescanInterval: time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
 					ScanTimeout:    envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
+					MaxToplistRank: envInt("PQO_MAX_TOPLIST_RANK", 0),
 				}
 				return runWorker(cmd.Context(), dbf.toConfig(), wcfg, newLogger(verbose))
 			case "migrate":
@@ -194,7 +195,7 @@ func newRootCmd() *cobra.Command {
 
 	// worker
 	var wScanInterval, wIdleInterval, wTimeout time.Duration
-	var wRescanDays int
+	var wRescanDays, wMaxRank int
 	var workerDB dbFlags
 	workerCmd := &cobra.Command{
 		Use:   "worker",
@@ -205,6 +206,7 @@ func newRootCmd() *cobra.Command {
 				IdleInterval:   wIdleInterval,
 				RescanInterval: time.Duration(wRescanDays) * 24 * time.Hour,
 				ScanTimeout:    wTimeout,
+				MaxToplistRank: wMaxRank,
 			}
 			if !cmd.Flags().Changed("scan-interval") {
 				cfg.ScanInterval = envDuration("PQO_SCAN_INTERVAL", 1*time.Second)
@@ -218,6 +220,9 @@ func newRootCmd() *cobra.Command {
 			if !cmd.Flags().Changed("scan-timeout") {
 				cfg.ScanTimeout = envDuration("PQO_SCAN_TIMEOUT", 10*time.Second)
 			}
+			if !cmd.Flags().Changed("max-toplist-rank") {
+				cfg.MaxToplistRank = envInt("PQO_MAX_TOPLIST_RANK", 0)
+			}
 			return runWorker(cmd.Context(), workerDB.toConfig(), cfg, newLogger(verbose))
 		},
 	}
@@ -226,6 +231,7 @@ func newRootCmd() *cobra.Command {
 	workerCmd.Flags().DurationVar(&wIdleInterval, "idle-interval", 5*time.Second, "Sleep when no domains are due (env: PQO_IDLE_INTERVAL)")
 	workerCmd.Flags().IntVar(&wRescanDays, "rescan-days", 7, "Days between scheduled rescans (env: PQO_RESCAN_DAYS)")
 	workerCmd.Flags().DurationVar(&wTimeout, "scan-timeout", 10*time.Second, "Per-domain TLS scan timeout (env: PQO_SCAN_TIMEOUT)")
+	workerCmd.Flags().IntVar(&wMaxRank, "max-toplist-rank", 0, "Maximum toplist rank to crawl, 0 = unlimited (env: PQO_MAX_TOPLIST_RANK)")
 
 	// migrate
 	migrateCmd := &cobra.Command{

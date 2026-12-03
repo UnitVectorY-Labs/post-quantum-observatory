@@ -16,6 +16,7 @@ type Config struct {
 	IdleInterval   time.Duration
 	RescanInterval time.Duration
 	ScanTimeout    time.Duration
+	MaxToplistRank int
 }
 
 // DefaultConfig returns conservative single-worker rate-limited defaults.
@@ -62,6 +63,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		"scan_interval", w.cfg.ScanInterval.String(),
 		"rescan_interval", w.cfg.RescanInterval.String(),
 		"scan_timeout", w.cfg.ScanTimeout.String(),
+		"max_toplist_rank", w.cfg.MaxToplistRank,
 	)
 
 	if err := w.repo.RecoverStaleJobs(ctx); err != nil {
@@ -103,7 +105,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 
 		// 2. Otherwise pick one due domain from the weekly toplist survey.
-		due, err := w.repo.NextDueToplistDomain(ctx)
+		due, err := w.repo.NextDueToplistDomain(ctx, w.cfg.MaxToplistRank)
 		if err != nil {
 			w.logger.Error("failed to fetch next due toplist domain", "error", err)
 			if !sleepCtx(ctx, w.cfg.IdleInterval) {

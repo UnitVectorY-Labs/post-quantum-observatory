@@ -30,5 +30,6 @@ Runs a strictly single-threaded background worker that scans **one domain at a t
 | `--idle-interval` | `PQO_IDLE_INTERVAL` | `5s` | Sleep interval when no domains are due |
 | `--rescan-days` | `PQO_RESCAN_DAYS` | `7` | Rescan interval in days for reachable domains |
 | `--scan-timeout` | `PQO_SCAN_TIMEOUT` | `10s` | Per-domain DNS/TCP/TLS timeout |
+| `--max-toplist-rank` | `PQO_MAX_TOPLIST_RANK` | `0` | Maximum top-list rank to crawl (`0` = unlimited; useful for capping non-production environments) |
 | `--verbose` | `PQO_VERBOSE` | `false` | Enable debug logging |
 | `--db-*` | `DB_*` | | PostgreSQL connection settings |
