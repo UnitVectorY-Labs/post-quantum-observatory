@@ -627,7 +627,7 @@ func recomputeDomainPQSummaryTx(ctx context.Context, tx *sql.Tx, domainID int64,
 	}
 	defer rows.Close()
 
-	var supported []string
+	supported := []string{}
 	hasHybrid := false
 	hasPure := false
 	totalRows := 0
@@ -857,7 +857,7 @@ func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplis
 	}
 
 	// 4. Persist or schedule per-algorithm PQ key exchange probes
-	var supportedPQKex []string
+	supportedPQKex := []string{}
 	if res.Status == scanner.StatusOK {
 		if len(res.KexProbes) > 0 {
 			for _, p := range res.KexProbes {
