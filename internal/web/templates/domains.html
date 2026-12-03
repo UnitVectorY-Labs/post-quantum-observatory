@@ -12,14 +12,24 @@
       <input id="f-q" name="q" type="search" class="uvy-input--mono" value="{{.Filter.Query}}" placeholder="Filter by hostname...">
     </div>
     <div class="uvy-field uvy-field--fit">
+      <label for="f-alg">PQ Algorithm</label>
+      <select id="f-alg" name="alg">
+        <option value="">Any</option>
+        {{range .PQAlgorithms}}
+        <option value="{{.Name}}"{{if eq $.Filter.PQAlgorithm .Name}} selected{{end}}>{{.Name}}</option>
+        {{end}}
+        <option value="none"{{if eq .Filter.PQAlgorithm "none"}} selected{{end}}>None (No PQ)</option>
+      </select>
+    </div>
+    <div class="uvy-field uvy-field--fit">
       <label for="f-kex">Key exchange</label>
       <select id="f-kex" name="kex">
         <option value="">All</option>
         <option value="pq"{{if eq .Filter.KexClass "pq"}} selected{{end}}>Any Post-Quantum</option>
         <option value="hybrid_pq"{{if eq .Filter.KexClass "hybrid_pq"}} selected{{end}}>Hybrid PQ</option>
         <option value="pure_pq"{{if eq .Filter.KexClass "pure_pq"}} selected{{end}}>Pure PQ</option>
-        <option value="classical"{{if eq .Filter.KexClass "classical"}} selected{{end}}>Classical</option>
-        <option value="legacy"{{if eq .Filter.KexClass "legacy"}} selected{{end}}>Legacy</option>
+        <option value="classical"{{if eq .Filter.KexClass "classical"}} selected{{end}}>Classical Only</option>
+        <option value="legacy"{{if eq .Filter.KexClass "legacy"}} selected{{end}}>Legacy Only</option>
       </select>
     </div>
     <div class="uvy-field uvy-field--fit">

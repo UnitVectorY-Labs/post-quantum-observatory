@@ -80,3 +80,10 @@
   align-items: center;
   gap: var(--uvy-space-2);
 }
+
+.pqo-alg-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}

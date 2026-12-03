@@ -10,7 +10,7 @@
           <th>Domain</th>
           <th>Status</th>
           <th>TLS</th>
-          <th>Key Exchange</th>
+          <th>Supported PQ Algorithms</th>
           <th>Leaf Signature</th>
           <th>Issuer</th>
           <th>Last Scanned</th>
@@ -27,8 +27,20 @@
           <td><span class="uvy-status {{statusBadgeClass .CurrentStatus}}">{{statusLabel .CurrentStatus}}</span></td>
           <td class="pqo-mono">{{if .TLSVersion}}{{.TLSVersion}}{{else}}—{{end}}</td>
           <td>
-            {{if .KeyExchange}}
-              <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
+            {{if eq .CurrentStatus "ok"}}
+              {{if .SupportedPQKex}}
+                <div class="pqo-alg-list">
+                  {{range .SupportedPQKex}}
+                  <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
+                  {{end}}
+                </div>
+                {{if ne .PQProbeStatus "complete"}}<span class="pqo-sub">probing remaining…</span>{{end}}
+              {{else if eq .PQProbeStatus "complete"}}
+                <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
+              {{else}}
+                <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
+                <span class="pqo-sub">PQ probes pending</span>
+              {{end}}
             {{else}}—{{end}}
           </td>
           <td>
@@ -49,15 +61,15 @@
   <nav class="uvy-pagination" aria-label="Pagination" style="margin-top: var(--uvy-space-4);">
     {{if gt .Result.Page 1}}
     <a class="uvy-button uvy-button--quiet uvy-button--small"
-       href="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
-       hx-get="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
+       href="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
+       hx-get="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
        hx-target="#domains-table-container" hx-push-url="true">Previous</a>
     {{end}}
     <span class="uvy-count">Page {{.Result.Page}} / {{.Result.TotalPages}}</span>
     {{if lt .Result.Page .Result.TotalPages}}
     <a class="uvy-button uvy-button--quiet uvy-button--small"
-       href="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
-       hx-get="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
+       href="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
+       hx-get="/domains?q={{.Filter.Query}}&alg={{.Filter.PQAlgorithm}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
        hx-target="#domains-table-container" hx-push-url="true">Next</a>
     {{end}}
   </nav>

@@ -40,6 +40,51 @@ const (
 	PQClassUnknown   = "unknown"
 )
 
+// Individual PQ key exchange probe statuses
+const (
+	ProbeStatusPending     = "pending"
+	ProbeStatusSupported   = "supported"
+	ProbeStatusUnsupported = "unsupported"
+	ProbeStatusError       = "error"
+)
+
+// KexAlgorithm describes a single post-quantum key exchange group to probe.
+type KexAlgorithm struct {
+	Name    string
+	CurveID tls.CurveID
+	PQClass string
+}
+
+// PQProbeAlgorithms is the canonical ordered list of post-quantum key exchange
+// algorithms supported by Go's crypto/tls that we actively probe per domain.
+var PQProbeAlgorithms = []KexAlgorithm{
+	{Name: "X25519MLKEM768", CurveID: tls.X25519MLKEM768, PQClass: PQClassHybridPQ},
+	{Name: "SecP256r1MLKEM768", CurveID: tls.SecP256r1MLKEM768, PQClass: PQClassHybridPQ},
+	{Name: "SecP384r1MLKEM1024", CurveID: tls.SecP384r1MLKEM1024, PQClass: PQClassHybridPQ},
+	{Name: "ML-KEM-1024", CurveID: tls.MLKEM1024, PQClass: PQClassPurePQ},
+}
+
+// LookupPQAlgorithm returns the KexAlgorithm metadata for a canonical algorithm name.
+func LookupPQAlgorithm(name string) (KexAlgorithm, bool) {
+	for _, alg := range PQProbeAlgorithms {
+		if alg.Name == name {
+			return alg, true
+		}
+	}
+	return KexAlgorithm{}, false
+}
+
+// KexProbeResult records the outcome of probing a single PQ key exchange algorithm.
+type KexProbeResult struct {
+	Algorithm         string
+	PQClass           string
+	Status            string
+	Supported         bool
+	HelloRetryRequest bool
+	ErrorMessage      string
+	DurationMs        int64
+}
+
 // CertInfo holds compact, deduplicated certificate metadata (no raw DER stored).
 type CertInfo struct {
 	CertHash      []byte
@@ -75,6 +120,7 @@ type Result struct {
 	ALPN              string
 	ChainHash         []byte
 	Certificates      []CertInfo
+	KexProbes         []KexProbeResult
 	DurationMs        int64
 }
 
@@ -82,6 +128,8 @@ type Result struct {
 type Scanner struct {
 	Timeout  time.Duration
 	Resolver *net.Resolver
+	// dialOverride is an optional test hook to dial an in-process TLS server without live network calls.
+	dialOverride func(ctx context.Context, host string) (net.Conn, error)
 }
 
 // New creates a Scanner with sensible defaults.
@@ -131,20 +179,143 @@ func (s *Scanner) Scan(ctx context.Context, host string, tryWWFallback bool) *Re
 	return res
 }
 
-func (s *Scanner) scanSingle(ctx context.Context, host string) *Result {
-	res := &Result{
-		RequestedHost: host,
-		EffectiveHost: host,
+// ScanWithProbes performs a baseline scan and then probes every remaining
+// post-quantum key exchange algorithm individually, pausing probeDelay between
+// connections. Used for on-demand inspections and CLI scans.
+func (s *Scanner) ScanWithProbes(ctx context.Context, host string, tryWWFallback bool, probeDelay time.Duration) *Result {
+	start := time.Now()
+	res := s.Scan(ctx, host, tryWWFallback)
+	if res.Status != StatusOK {
+		return res
+	}
+
+	res.KexProbes = make([]KexProbeResult, 0, len(PQProbeAlgorithms))
+	if res.TLSVersion != "TLS 1.3" {
+		reason := fmt.Sprintf("server negotiated %s (TLS 1.3 required for PQ KEMs)", res.TLSVersion)
+		for _, alg := range PQProbeAlgorithms {
+			res.KexProbes = append(res.KexProbes, KexProbeResult{
+				Algorithm:    alg.Name,
+				PQClass:      alg.PQClass,
+				Status:       ProbeStatusUnsupported,
+				Supported:    false,
+				ErrorMessage: reason,
+			})
+		}
+		res.DurationMs = time.Since(start).Milliseconds()
+		return res
+	}
+
+	for _, alg := range PQProbeAlgorithms {
+		if alg.Name == res.KeyExchange {
+			res.KexProbes = append(res.KexProbes, KexProbeResult{
+				Algorithm:         alg.Name,
+				PQClass:           alg.PQClass,
+				Status:            ProbeStatusSupported,
+				Supported:         true,
+				HelloRetryRequest: res.HelloRetryRequest,
+			})
+			continue
+		}
+		if probeDelay > 0 {
+			t := time.NewTimer(probeDelay)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				res.KexProbes = append(res.KexProbes, KexProbeResult{
+					Algorithm:    alg.Name,
+					PQClass:      alg.PQClass,
+					Status:       ProbeStatusError,
+					ErrorMessage: "scan cancelled",
+				})
+				continue
+			case <-t.C:
+			}
+		}
+		res.KexProbes = append(res.KexProbes, s.ProbeKex(ctx, res.EffectiveHost, alg))
+	}
+
+	res.DurationMs = time.Since(start).Milliseconds()
+	return res
+}
+
+// ProbeKex opens a single TLS 1.3 connection offering exclusively alg.CurveID
+// to test whether host supports that specific post-quantum key exchange group.
+func (s *Scanner) ProbeKex(ctx context.Context, host string, alg KexAlgorithm) KexProbeResult {
+	start := time.Now()
+	out := KexProbeResult{
+		Algorithm: alg.Name,
+		PQClass:   alg.PQClass,
 	}
 
 	scanCtx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
 
+	rawConn, _, errMsg, err := s.dialHost(scanCtx, host)
+	if err != nil {
+		out.Status = ProbeStatusError
+		out.ErrorMessage = errMsg
+		out.DurationMs = time.Since(start).Milliseconds()
+		return out
+	}
+	defer rawConn.Close()
+
+	if dl, ok := scanCtx.Deadline(); ok {
+		_ = rawConn.SetDeadline(dl)
+	}
+
+	tlsCfg := &tls.Config{
+		ServerName:         host,
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		CurvePreferences:   []tls.CurveID{alg.CurveID},
+		NextProtos:         []string{"h2", "http/1.1"},
+	}
+
+	tlsConn := tls.Client(rawConn, tlsCfg)
+	if err := tlsConn.HandshakeContext(scanCtx); err != nil {
+		if isTimeoutOrCancel(err) {
+			out.Status = ProbeStatusError
+			out.ErrorMessage = "TLS handshake timed out"
+		} else {
+			out.Status = ProbeStatusUnsupported
+			out.Supported = false
+			out.ErrorMessage = truncateError(err.Error())
+		}
+		out.DurationMs = time.Since(start).Milliseconds()
+		return out
+	}
+	defer tlsConn.Close()
+
+	state := tlsConn.ConnectionState()
+	if state.CurveID == alg.CurveID {
+		out.Status = ProbeStatusSupported
+		out.Supported = true
+		out.HelloRetryRequest = state.HelloRetryRequest
+	} else {
+		out.Status = ProbeStatusUnsupported
+		out.Supported = false
+		out.ErrorMessage = fmt.Sprintf("server negotiated unexpected group %s", state.CurveID.String())
+	}
+	out.DurationMs = time.Since(start).Milliseconds()
+	return out
+}
+
+func (s *Scanner) dialHost(scanCtx context.Context, host string) (net.Conn, string, string, error) {
+	if s.dialOverride != nil {
+		conn, err := s.dialOverride(scanCtx, host)
+		if err != nil {
+			st, msg := classifyError(err, false)
+			return nil, st, msg, err
+		}
+		return conn, StatusOK, "", nil
+	}
+
 	// Resolve DNS and enforce SSRF protection (public IPs only)
 	ips, err := s.Resolver.LookupIPAddr(scanCtx, host)
 	if err != nil {
-		res.Status, res.ErrorMessage = classifyError(err, true)
-		return res
+		st, msg := classifyError(err, true)
+		return nil, st, msg, err
 	}
 	var targetIP net.IP
 	for _, ipa := range ips {
@@ -154,16 +325,40 @@ func (s *Scanner) scanSingle(ctx context.Context, host string) *Result {
 		}
 	}
 	if targetIP == nil {
-		res.Status = StatusBlocked
-		res.ErrorMessage = "resolved to non-public IP address"
-		return res
+		return nil, StatusBlocked, "resolved to non-public IP address", errors.New("non-public IP")
 	}
 
 	dialer := &net.Dialer{Timeout: s.Timeout}
 	addr := net.JoinHostPort(targetIP.String(), "443")
 	rawConn, err := dialer.DialContext(scanCtx, "tcp", addr)
 	if err != nil {
-		res.Status, res.ErrorMessage = classifyError(err, false)
+		st, msg := classifyError(err, false)
+		return nil, st, msg, err
+	}
+	return rawConn, StatusOK, "", nil
+}
+
+func isTimeoutOrCancel(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func (s *Scanner) scanSingle(ctx context.Context, host string) *Result {
+	res := &Result{
+		RequestedHost: host,
+		EffectiveHost: host,
+	}
+
+	scanCtx, cancel := context.WithTimeout(ctx, s.Timeout)
+	defer cancel()
+
+	rawConn, status, errMsg, err := s.dialHost(scanCtx, host)
+	if err != nil {
+		res.Status = status
+		res.ErrorMessage = errMsg
 		return res
 	}
 	defer rawConn.Close()

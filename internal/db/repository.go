@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,10 +46,18 @@ type ScanJob struct {
 	CompletedAt   sql.NullTime
 }
 
-// DueDomain represents a domain scheduled for background scanning.
+// DueDomain represents a domain scheduled for background baseline scanning.
 type DueDomain struct {
 	ID   int64
 	Host string
+}
+
+// DueKexProbe represents a single scheduled PQ key exchange probe for a domain.
+type DueKexProbe struct {
+	DomainID      int64
+	Host          string
+	EffectiveHost string
+	Algorithm     string
 }
 
 // BreakdownRow holds a single algorithm/category count and percentage.
@@ -60,30 +70,73 @@ type BreakdownRow struct {
 	CertPct    float64
 }
 
+// AlgorithmSupportRow holds per-algorithm PQ key exchange support stats.
+// Because a single domain can support multiple PQ algorithms, percentages are
+// computed independently against the number of reachable domains probed for
+// that algorithm.
+type AlgorithmSupportRow struct {
+	Algorithm      string
+	PQClass        string
+	SupportedCount int
+	ProbedCount    int
+	PendingCount   int
+	ErrorCount     int
+	UniqueCerts    int
+	ProbedCerts    int
+	SupportPct     float64
+	CertSupportPct float64
+}
+
+// KexCombinationRow holds counts for a mutually exclusive set of supported PQ
+// key exchange algorithms across fully probed reachable domains.
+type KexCombinationRow struct {
+	Algorithms  []string
+	Label       string
+	Count       int
+	UniqueCerts int
+	Percent     float64
+	CertPct     float64
+}
+
+// DomainKexSupport represents the probe result for one PQ algorithm on a domain.
+type DomainKexSupport struct {
+	Algorithm         string
+	PQClass           string
+	Status            string
+	Supported         bool
+	HelloRetryRequest bool
+	ErrorMessage      string
+	LastProbedAt      sql.NullTime
+	NextProbeAt       sql.NullTime
+}
+
 // ScopeSummary holds aggregate KPIs for a survey scope (toplist or submissions).
 type ScopeSummary struct {
-	TotalDomains       int
-	ScannedDomains     int
-	PendingDomains     int
-	ReachableDomains   int
-	UnreachableDomains int
-	PQKexDomains       int
-	HybridPQKexDomains int
-	PurePQKexDomains   int
-	ClassicalKex       int
-	LegacyKex          int
-	PQSigDomains       int
-	WWFallbackDomains  int
-	UniqueLeafCerts    int
-	UniqueCertsPQKex   int
-	UniqueCertsPQSig   int
-	UniqueApexes       int
-	UniqueApexesPQKex  int
-	PQKexPct           float64
-	PQSigPct           float64
-	UniqueCertPQKexPct float64
-	UniqueApexPQKexPct float64
-	ReachablePct       float64
+	TotalDomains        int
+	ScannedDomains      int
+	PendingDomains      int
+	ReachableDomains    int
+	UnreachableDomains  int
+	ProbedDomains       int
+	PartialProbeDomains int
+	PQKexDomains        int
+	HybridPQKexDomains  int
+	PurePQKexDomains    int
+	BothHybridAndPure   int
+	ClassicalKex        int
+	LegacyKex           int
+	PQSigDomains        int
+	WWFallbackDomains   int
+	UniqueLeafCerts     int
+	UniqueCertsPQKex    int
+	UniqueCertsPQSig    int
+	UniqueApexes        int
+	UniqueApexesPQKex   int
+	PQKexPct            float64
+	PQSigPct            float64
+	UniqueCertPQKexPct  float64
+	UniqueApexPQKexPct  float64
+	ReachablePct        float64
 }
 
 // SharedCertSummary shows the most-shared leaf certificates in the survey.
@@ -99,28 +152,32 @@ type SharedCertSummary struct {
 
 // DashboardStats holds all aggregations rendered on the home dashboard.
 type DashboardStats struct {
-	Toplist          ScopeSummary
-	Submissions      ScopeSummary
-	KeyExchanges     []BreakdownRow
-	LeafSignatures   []BreakdownRow
-	LeafPublicKeys   []BreakdownRow
-	TLSVersions      []BreakdownRow
-	ErrorBreakdown   []BreakdownRow
-	TopSharedCerts   []SharedCertSummary
-	QueuePending     int
-	LastScanTime     sql.NullTime
+	Toplist            ScopeSummary
+	Submissions        ScopeSummary
+	PQAlgorithmSupport []AlgorithmSupportRow
+	PQCombinations     []KexCombinationRow
+	KeyExchanges       []BreakdownRow
+	LeafSignatures     []BreakdownRow
+	LeafPublicKeys     []BreakdownRow
+	TLSVersions        []BreakdownRow
+	ErrorBreakdown     []BreakdownRow
+	TopSharedCerts     []SharedCertSummary
+	QueuePending       int
+	PendingKexProbes   int
+	LastScanTime       sql.NullTime
 }
 
 // DomainListFilter filters the public browse directory.
 type DomainListFilter struct {
-	Query      string
-	KexClass   string
-	SigPQ      string
-	TLSVersion string
-	Status     string
-	Source     string
-	Page       int
-	PageSize   int
+	Query       string
+	KexClass    string
+	PQAlgorithm string
+	SigPQ       string
+	TLSVersion  string
+	Status      string
+	Source      string
+	Page        int
+	PageSize    int
 }
 
 // DomainListItem is a compact row for the browse table.
@@ -134,6 +191,8 @@ type DomainListItem struct {
 	TLSVersion      string
 	KeyExchange     string
 	KexPQClass      string
+	SupportedPQKex  []string
+	PQProbeStatus   string
 	LeafSigAlg      string
 	LeafKeyAlg      string
 	ChainSigPQClass string
@@ -158,6 +217,7 @@ type DomainHistoryItem struct {
 	CipherSuite     string
 	KeyExchange     string
 	KexPQClass      string
+	SupportedPQKex  []string
 	LeafSigAlg      string
 	LeafKeyAlg      string
 	ChainSigPQClass string
@@ -201,6 +261,11 @@ type DomainDetail struct {
 	CipherSuite         string
 	KeyExchange         string
 	KexPQClass          string
+	SupportedPQKex      []string
+	HasPQKex            bool
+	HasHybridPQKex      bool
+	HasPurePQKex        bool
+	PQProbeStatus       string
 	LeafSigAlg          string
 	LeafKeyAlg          string
 	LeafKeyBits         int
@@ -212,6 +277,7 @@ type DomainDetail struct {
 	ConsecutiveFailures int
 	TotalScans          int
 	SharedCertCount     int
+	KexSupport          []DomainKexSupport
 	Certificates        []CertDetail
 	History             []DomainHistoryItem
 }
@@ -421,9 +487,234 @@ func (r *Repository) NextDueToplistDomain(ctx context.Context, maxRank int) (*Du
 	return d, nil
 }
 
+// NextDueKexProbe returns the next single staggered PQ key exchange probe due
+// for a reachable top-list domain.
+func (r *Repository) NextDueKexProbe(ctx context.Context, maxRank int) (*DueKexProbe, error) {
+	p := &DueKexProbe{}
+	var err error
+	if maxRank > 0 {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT ks.domain_id, d.host, COALESCE(NULLIF(d.effective_host, ''), d.host), ks.algorithm
+			FROM domain_kex_support ks
+			JOIN domains d ON d.id = ks.domain_id
+			WHERE ks.status = 'pending'
+			  AND (ks.next_probe_at IS NULL OR ks.next_probe_at <= NOW())
+			  AND d.current_status = 'ok'
+			  AND d.is_toplist = TRUE
+			  AND d.toplist_rank <= $1
+			ORDER BY ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
+			LIMIT 1
+		`, maxRank).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.Algorithm)
+	} else {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT ks.domain_id, d.host, COALESCE(NULLIF(d.effective_host, ''), d.host), ks.algorithm
+			FROM domain_kex_support ks
+			JOIN domains d ON d.id = ks.domain_id
+			WHERE ks.status = 'pending'
+			  AND (ks.next_probe_at IS NULL OR ks.next_probe_at <= NOW())
+			  AND d.current_status = 'ok'
+			  AND d.is_toplist = TRUE
+			ORDER BY ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
+			LIMIT 1
+		`).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.Algorithm)
+	}
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// RecordKexProbeResult persists a single PQ algorithm probe result, recomputes
+// the domain's summary PQ support fields, and keeps domain_history in sync.
+func (r *Repository) RecordKexProbeResult(ctx context.Context, domainID int64, probe scanner.KexProbeResult) error {
+	now := time.Now().UTC()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO domain_kex_support (
+			domain_id, algorithm, pq_class, status, supported,
+			hello_retry_request, error_message, last_probed_at, next_probe_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)
+		ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+			pq_class = EXCLUDED.pq_class,
+			status = EXCLUDED.status,
+			supported = EXCLUDED.supported,
+			hello_retry_request = EXCLUDED.hello_retry_request,
+			error_message = EXCLUDED.error_message,
+			last_probed_at = EXCLUDED.last_probed_at,
+			next_probe_at = NULL
+	`, domainID, probe.Algorithm, probe.PQClass, probe.Status, probe.Supported,
+		probe.HelloRetryRequest, probe.ErrorMessage, now)
+	if err != nil {
+		return fmt.Errorf("upsert domain_kex_support: %w", err)
+	}
+
+	supportedList, err := recomputeDomainPQSummaryTx(ctx, tx, domainID, now)
+	if err != nil {
+		return err
+	}
+
+	// Keep the latest domain_history row synchronized with the discovered PQ algorithms.
+	var histID int64
+	var histStatus string
+	var histFirstSeen time.Time
+	var histSupported pq.StringArray
+	var domLastScanned sql.NullTime
+	var domEffHost string
+	var domProfileID sql.NullInt64
+	var domChainHash []byte
+
+	err = tx.QueryRowContext(ctx, `
+		SELECT effective_host, current_profile_id, current_chain_hash, last_scanned_at
+		FROM domains WHERE id = $1
+	`, domainID).Scan(&domEffHost, &domProfileID, &domChainHash, &domLastScanned)
+	if err != nil {
+		return fmt.Errorf("select domain for history sync: %w", err)
+	}
+
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, status, first_seen_at, supported_pq_kex
+		FROM domain_history
+		WHERE domain_id = $1
+		ORDER BY last_seen_at DESC, id DESC
+		LIMIT 1
+	`, domainID).Scan(&histID, &histStatus, &histFirstSeen, &histSupported)
+
+	if err == nil && histStatus == scanner.StatusOK {
+		if !stringSliceEqual(histSupported, supportedList) {
+			// If this history interval started during the current scan cycle (or within 24h of last baseline),
+			// update it in place so staggered probes don't create noisy intermediate intervals.
+			inCurrentCycle := domLastScanned.Valid && histFirstSeen.Add(time.Minute).After(domLastScanned.Time)
+			if inCurrentCycle {
+				_, err = tx.ExecContext(ctx, `
+					UPDATE domain_history SET supported_pq_kex = $2, last_seen_at = $3 WHERE id = $1
+				`, histID, pq.Array(supportedList), now)
+				if err != nil {
+					return fmt.Errorf("update domain_history supported_pq_kex: %w", err)
+				}
+			} else {
+				_, err = tx.ExecContext(ctx, `
+					INSERT INTO domain_history (
+						domain_id, effective_host, status, profile_id, chain_hash,
+						supported_pq_kex, first_seen_at, last_seen_at, seen_count
+					) VALUES ($1,$2,'ok',$3,$4,$5,$6,$6,1)
+				`, domainID, domEffHost, domProfileID, domChainHash, pq.Array(supportedList), now)
+				if err != nil {
+					return fmt.Errorf("insert domain_history on kex change: %w", err)
+				}
+			}
+		}
+	}
+
+	return tx.Commit()
+}
+
+func recomputeDomainPQSummaryTx(ctx context.Context, tx *sql.Tx, domainID int64, now time.Time) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT algorithm, pq_class, status, supported
+		FROM domain_kex_support
+		WHERE domain_id = $1
+	`, domainID)
+	if err != nil {
+		return nil, fmt.Errorf("query domain_kex_support: %w", err)
+	}
+	defer rows.Close()
+
+	var supported []string
+	hasHybrid := false
+	hasPure := false
+	totalRows := 0
+	completedRows := 0
+	for rows.Next() {
+		var alg, pqClass, status string
+		var isSup bool
+		if err := rows.Scan(&alg, &pqClass, &status, &isSup); err != nil {
+			return nil, err
+		}
+		totalRows++
+		if status != scanner.ProbeStatusPending {
+			completedRows++
+		}
+		if isSup {
+			supported = append(supported, alg)
+			if pqClass == scanner.PQClassHybridPQ {
+				hasHybrid = true
+			}
+			if pqClass == scanner.PQClassPurePQ {
+				hasPure = true
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	sortPQAlgorithms(supported)
+	probeStatus := scanner.ProbeStatusPending
+	switch {
+	case totalRows >= len(scanner.PQProbeAlgorithms) && completedRows >= len(scanner.PQProbeAlgorithms):
+		probeStatus = "complete"
+	case completedRows > 0:
+		probeStatus = "partial"
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE domains SET
+			supported_pq_kex = $2,
+			has_pq_kex = $3,
+			has_hybrid_pq_kex = $4,
+			has_pure_pq_kex = $5,
+			pq_kex_probe_status = $6,
+			updated_at = $7
+		WHERE id = $1
+	`, domainID, pq.Array(supported), len(supported) > 0, hasHybrid, hasPure, probeStatus, now)
+	if err != nil {
+		return nil, fmt.Errorf("update domain PQ summary: %w", err)
+	}
+	return supported, nil
+}
+
+// sortPQAlgorithms orders PQ algorithm names according to canonical PQProbeAlgorithms order.
+func sortPQAlgorithms(algs []string) {
+	order := make(map[string]int, len(scanner.PQProbeAlgorithms))
+	for i, a := range scanner.PQProbeAlgorithms {
+		order[a.Name] = i
+	}
+	sort.Slice(algs, func(i, j int) bool {
+		oi, oki := order[algs[i]]
+		oj, okj := order[algs[j]]
+		if oki && okj {
+			return oi < oj
+		}
+		if oki != okj {
+			return oki
+		}
+		return algs[i] < algs[j]
+	})
+}
+
+func stringSliceEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // RecordScanResult persists a completed scan into tls_profiles, certificates, chains,
-// domains, and change-tracked domain_history inside a single transaction.
-func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplist bool, publicConsent bool, res *scanner.Result, rescanInterval time.Duration) (int64, error) {
+// domain_kex_support, domains, and change-tracked domain_history inside a single transaction.
+func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplist bool, publicConsent bool, res *scanner.Result, rescanInterval time.Duration, probeSpacing time.Duration) (int64, error) {
 	now := time.Now().UTC()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -565,25 +856,124 @@ func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplis
 		}
 	}
 
-	// 4. Change-tracked history: extend latest interval if unchanged, else insert new row
+	// 4. Persist or schedule per-algorithm PQ key exchange probes
+	var supportedPQKex []string
+	if res.Status == scanner.StatusOK {
+		if len(res.KexProbes) > 0 {
+			for _, p := range res.KexProbes {
+				_, err = tx.ExecContext(ctx, `
+					INSERT INTO domain_kex_support (
+						domain_id, algorithm, pq_class, status, supported,
+						hello_retry_request, error_message, last_probed_at, next_probe_at
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)
+					ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+						pq_class = EXCLUDED.pq_class,
+						status = EXCLUDED.status,
+						supported = EXCLUDED.supported,
+						hello_retry_request = EXCLUDED.hello_retry_request,
+						error_message = EXCLUDED.error_message,
+						last_probed_at = EXCLUDED.last_probed_at,
+						next_probe_at = NULL
+				`, domainID, p.Algorithm, p.PQClass, p.Status, p.Supported,
+					p.HelloRetryRequest, p.ErrorMessage, now)
+				if err != nil {
+					return 0, fmt.Errorf("upsert immediate kex probe: %w", err)
+				}
+			}
+		} else if res.TLSVersion != "TLS 1.3" {
+			reason := fmt.Sprintf("server negotiated %s (TLS 1.3 required for PQ KEMs)", res.TLSVersion)
+			for _, alg := range scanner.PQProbeAlgorithms {
+				_, err = tx.ExecContext(ctx, `
+					INSERT INTO domain_kex_support (
+						domain_id, algorithm, pq_class, status, supported,
+						hello_retry_request, error_message, last_probed_at, next_probe_at
+					) VALUES ($1,$2,$3,'unsupported',FALSE,FALSE,$4,$5,NULL)
+					ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+						pq_class = EXCLUDED.pq_class,
+						status = 'unsupported',
+						supported = FALSE,
+						hello_retry_request = FALSE,
+						error_message = EXCLUDED.error_message,
+						last_probed_at = EXCLUDED.last_probed_at,
+						next_probe_at = NULL
+				`, domainID, alg.Name, alg.PQClass, reason, now)
+				if err != nil {
+					return 0, fmt.Errorf("upsert non-tls13 kex support: %w", err)
+				}
+			}
+		} else {
+			if probeSpacing <= 0 {
+				probeSpacing = 10 * time.Minute
+			}
+			pendingIdx := 1
+			for _, alg := range scanner.PQProbeAlgorithms {
+				if alg.Name == res.KeyExchange {
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_kex_support (
+							domain_id, algorithm, pq_class, status, supported,
+							hello_retry_request, error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,'supported',TRUE,$4,'',$5,NULL)
+						ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+							pq_class = EXCLUDED.pq_class,
+							status = 'supported',
+							supported = TRUE,
+							hello_retry_request = EXCLUDED.hello_retry_request,
+							error_message = '',
+							last_probed_at = EXCLUDED.last_probed_at,
+							next_probe_at = NULL
+					`, domainID, alg.Name, alg.PQClass, res.HelloRetryRequest, now)
+					if err != nil {
+						return 0, fmt.Errorf("upsert baseline-proven kex support: %w", err)
+					}
+				} else {
+					nextAt := now.Add(time.Duration(pendingIdx) * probeSpacing)
+					pendingIdx++
+					// Preserve previously known supported boolean while queueing a fresh staggered probe
+					// so stats do not flicker during weekly rescans.
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_kex_support (
+							domain_id, algorithm, pq_class, status, supported,
+							hello_retry_request, error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,'pending',FALSE,FALSE,'',NULL,$4)
+						ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+							pq_class = EXCLUDED.pq_class,
+							status = 'pending',
+							next_probe_at = EXCLUDED.next_probe_at
+					`, domainID, alg.Name, alg.PQClass, nextAt)
+					if err != nil {
+						return 0, fmt.Errorf("schedule staggered kex probe: %w", err)
+					}
+				}
+			}
+		}
+
+		supportedPQKex, err = recomputeDomainPQSummaryTx(ctx, tx, domainID, now)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	// 5. Change-tracked history: extend latest interval if unchanged, else insert new row
 	var histID int64
 	var histEffHost, histStatus string
 	var histProfileID sql.NullInt64
 	var histChainHash []byte
+	var histSupported pq.StringArray
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, effective_host, status, profile_id, chain_hash
+		SELECT id, effective_host, status, profile_id, chain_hash, supported_pq_kex
 		FROM domain_history
 		WHERE domain_id = $1
 		ORDER BY last_seen_at DESC, id DESC
 		LIMIT 1
-	`, domainID).Scan(&histID, &histEffHost, &histStatus, &histProfileID, &histChainHash)
+	`, domainID).Scan(&histID, &histEffHost, &histStatus, &histProfileID, &histChainHash, &histSupported)
 
 	sameAsLatest := err == nil &&
 		histEffHost == res.EffectiveHost &&
 		histStatus == res.Status &&
 		histProfileID.Valid == profileID.Valid &&
 		(!histProfileID.Valid || histProfileID.Int64 == profileID.Int64) &&
-		bytes.Equal(histChainHash, chainHash)
+		bytes.Equal(histChainHash, chainHash) &&
+		stringSliceEqual(histSupported, supportedPQKex)
 
 	if sameAsLatest {
 		_, err = tx.ExecContext(ctx, `
@@ -594,9 +984,11 @@ func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplis
 		}
 	} else if err == nil || err == sql.ErrNoRows {
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO domain_history (domain_id, effective_host, status, profile_id, chain_hash, first_seen_at, last_seen_at, seen_count)
-			VALUES ($1, $2, $3, $4, $5, $6, $6, 1)
-		`, domainID, res.EffectiveHost, res.Status, profileID, chainHash, now)
+			INSERT INTO domain_history (
+				domain_id, effective_host, status, profile_id, chain_hash,
+				supported_pq_kex, first_seen_at, last_seen_at, seen_count
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 1)
+		`, domainID, res.EffectiveHost, res.Status, profileID, chainHash, pq.Array(supportedPQKex), now)
 		if err != nil {
 			return 0, fmt.Errorf("insert domain_history: %w", err)
 		}
@@ -619,11 +1011,33 @@ func (r *Repository) RefreshDailyStats(ctx context.Context) error {
 		{"toplist", "d.is_toplist = TRUE"},
 		{"submissions", "d.is_toplist = FALSE"},
 	} {
+		// Compute per-algorithm supported counts for this scope
+		algCounts := make(map[string]int, len(scanner.PQProbeAlgorithms))
+		algQ := fmt.Sprintf(`
+			SELECT ks.algorithm, COUNT(*)
+			FROM domain_kex_support ks
+			JOIN domains d ON d.id = ks.domain_id
+			WHERE %s AND d.current_status = 'ok' AND ks.supported = TRUE
+			GROUP BY ks.algorithm
+		`, scope.where)
+		if rows, err := r.db.QueryContext(ctx, algQ); err == nil {
+			for rows.Next() {
+				var alg string
+				var cnt int
+				if err := rows.Scan(&alg, &cnt); err == nil {
+					algCounts[alg] = cnt
+				}
+			}
+			rows.Close()
+		}
+		algJSON, _ := json.Marshal(algCounts)
+
 		q := fmt.Sprintf(`
 			INSERT INTO daily_stats (
 				stat_date, scope, total_domains, scanned_domains, reachable_domains,
 				pq_kex_domains, hybrid_pq_kex_domains, pure_pq_kex_domains,
-				pq_sig_domains, unique_leaf_certs, unique_leaf_certs_pq_kex, unreachable_domains, updated_at
+				pq_sig_domains, unique_leaf_certs, unique_leaf_certs_pq_kex,
+				unreachable_domains, probed_domains, pq_kex_algorithm_counts, updated_at
 			)
 			SELECT
 				CURRENT_DATE,
@@ -631,13 +1045,15 @@ func (r *Repository) RefreshDailyStats(ctx context.Context) error {
 				COUNT(*),
 				COUNT(*) FILTER (WHERE d.current_status != 'pending'),
 				COUNT(*) FILTER (WHERE d.current_status = 'ok'),
-				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class IN ('hybrid_pq', 'pure_pq')),
-				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'hybrid_pq'),
-				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'pure_pq'),
+				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = TRUE),
+				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_hybrid_pq_kex = TRUE),
+				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pure_pq_kex = TRUE),
 				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.chain_sig_pq_class IN ('pure_pq', 'partial_pq')),
 				COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok'),
-				COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class IN ('hybrid_pq', 'pure_pq')),
+				COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = TRUE),
 				COUNT(*) FILTER (WHERE d.current_status NOT IN ('pending', 'ok')),
+				COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.pq_kex_probe_status = 'complete'),
+				$2::jsonb,
 				NOW()
 			FROM domains d
 			LEFT JOIN tls_profiles p ON p.id = d.current_profile_id
@@ -653,9 +1069,11 @@ func (r *Repository) RefreshDailyStats(ctx context.Context) error {
 				unique_leaf_certs = EXCLUDED.unique_leaf_certs,
 				unique_leaf_certs_pq_kex = EXCLUDED.unique_leaf_certs_pq_kex,
 				unreachable_domains = EXCLUDED.unreachable_domains,
+				probed_domains = EXCLUDED.probed_domains,
+				pq_kex_algorithm_counts = EXCLUDED.pq_kex_algorithm_counts,
 				updated_at = NOW()
 		`, scope.where)
-		if _, err := r.db.ExecContext(ctx, q, scope.name); err != nil {
+		if _, err := r.db.ExecContext(ctx, q, scope.name, string(algJSON)); err != nil {
 			return err
 		}
 	}
@@ -677,9 +1095,27 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 	}
 
 	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scan_queue WHERE status = 'pending'`).Scan(&stats.QueuePending)
+	_ = r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM domain_kex_support ks
+		JOIN domains d ON d.id = ks.domain_id
+		WHERE ks.status = 'pending' AND d.current_status = 'ok' AND d.is_toplist = TRUE
+	`).Scan(&stats.PendingKexProbes)
 	_ = r.db.QueryRowContext(ctx, `SELECT MAX(last_scanned_at) FROM domains`).Scan(&stats.LastScanTime)
 
-	// Key exchange breakdown (toplist reachable)
+	// Per-algorithm PQ key exchange support breakdown (independent percentages per probed algorithm)
+	stats.PQAlgorithmSupport, err = r.queryPQAlgorithmSupport(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Mutually exclusive PQ algorithm combinations across fully probed reachable toplist domains
+	stats.PQCombinations, err = r.queryPQCombinations(ctx, stats.Toplist.ProbedDomains)
+	if err != nil {
+		return nil, err
+	}
+
+	// Default negotiated key exchange breakdown (baseline handshake)
 	stats.KeyExchanges, err = r.queryBreakdown(ctx, `
 		SELECT p.key_exchange, p.kex_pq_class, COUNT(*), COUNT(DISTINCT d.current_leaf_cert_hash)
 		FROM domains d
@@ -772,6 +1208,109 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 	return stats, nil
 }
 
+func (r *Repository) queryPQAlgorithmSupport(ctx context.Context) ([]AlgorithmSupportRow, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			ks.algorithm,
+			ks.pq_class,
+			COUNT(*) FILTER (WHERE ks.status = 'supported' AND ks.supported = TRUE),
+			COUNT(*) FILTER (WHERE ks.status IN ('supported', 'unsupported')),
+			COUNT(*) FILTER (WHERE ks.status = 'pending'),
+			COUNT(*) FILTER (WHERE ks.status = 'error'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE ks.status = 'supported' AND ks.supported = TRUE),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE ks.status IN ('supported', 'unsupported'))
+		FROM domain_kex_support ks
+		JOIN domains d ON d.id = ks.domain_id
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
+		GROUP BY ks.algorithm, ks.pq_class
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	byAlg := make(map[string]AlgorithmSupportRow, len(scanner.PQProbeAlgorithms))
+	for rows.Next() {
+		var row AlgorithmSupportRow
+		if err := rows.Scan(
+			&row.Algorithm, &row.PQClass,
+			&row.SupportedCount, &row.ProbedCount, &row.PendingCount, &row.ErrorCount,
+			&row.UniqueCerts, &row.ProbedCerts,
+		); err != nil {
+			return nil, err
+		}
+		if row.ProbedCount > 0 {
+			row.SupportPct = float64(row.SupportedCount) * 100.0 / float64(row.ProbedCount)
+		}
+		if row.ProbedCerts > 0 {
+			row.CertSupportPct = float64(row.UniqueCerts) * 100.0 / float64(row.ProbedCerts)
+		}
+		byAlg[row.Algorithm] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]AlgorithmSupportRow, 0, len(scanner.PQProbeAlgorithms))
+	for _, alg := range scanner.PQProbeAlgorithms {
+		if row, ok := byAlg[alg.Name]; ok {
+			out = append(out, row)
+		} else {
+			out = append(out, AlgorithmSupportRow{
+				Algorithm: alg.Name,
+				PQClass:   alg.PQClass,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (r *Repository) queryPQCombinations(ctx context.Context, totalProbed int) ([]KexCombinationRow, error) {
+	if totalProbed <= 0 {
+		return nil, nil
+	}
+	var totalProbedCerts int
+	_ = r.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT d.current_leaf_cert_hash)
+		FROM domains d
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok' AND d.pq_kex_probe_status = 'complete'
+	`).Scan(&totalProbedCerts)
+
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT d.supported_pq_kex, COUNT(*) AS cnt, COUNT(DISTINCT d.current_leaf_cert_hash)
+		FROM domains d
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok' AND d.pq_kex_probe_status = 'complete'
+		GROUP BY d.supported_pq_kex
+		ORDER BY cnt DESC, cardinality(d.supported_pq_kex) DESC
+		LIMIT 12
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []KexCombinationRow
+	for rows.Next() {
+		var algs pq.StringArray
+		var row KexCombinationRow
+		if err := rows.Scan(&algs, &row.Count, &row.UniqueCerts); err != nil {
+			return nil, err
+		}
+		row.Algorithms = []string(algs)
+		if len(row.Algorithms) == 0 {
+			row.Label = "None (Classical / Legacy only)"
+		} else {
+			row.Label = strings.Join(row.Algorithms, " + ")
+		}
+		row.Percent = float64(row.Count) * 100.0 / float64(totalProbed)
+		if totalProbedCerts > 0 {
+			row.CertPct = float64(row.UniqueCerts) * 100.0 / float64(totalProbedCerts)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 func (r *Repository) queryScopeSummary(ctx context.Context, whereClause string) (ScopeSummary, error) {
 	var s ScopeSummary
 	q := fmt.Sprintf(`
@@ -781,18 +1320,21 @@ func (r *Repository) queryScopeSummary(ctx context.Context, whereClause string) 
 			COUNT(*) FILTER (WHERE d.current_status = 'pending'),
 			COUNT(*) FILTER (WHERE d.current_status = 'ok'),
 			COUNT(*) FILTER (WHERE d.current_status NOT IN ('pending', 'ok')),
-			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class IN ('hybrid_pq', 'pure_pq')),
-			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'hybrid_pq'),
-			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'pure_pq'),
-			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'classical'),
-			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class = 'legacy'),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.pq_kex_probe_status = 'complete'),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.pq_kex_probe_status = 'partial'),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = TRUE),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_hybrid_pq_kex = TRUE),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pure_pq_kex = TRUE),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_hybrid_pq_kex = TRUE AND d.has_pure_pq_kex = TRUE),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = FALSE AND p.kex_pq_class = 'classical'),
+			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = FALSE AND p.kex_pq_class = 'legacy'),
 			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND p.chain_sig_pq_class IN ('pure_pq', 'partial_pq')),
 			COUNT(*) FILTER (WHERE d.current_status = 'ok' AND d.used_www_fallback = TRUE),
 			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok'),
-			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class IN ('hybrid_pq', 'pure_pq')),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = TRUE),
 			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE d.current_status = 'ok' AND p.chain_sig_pq_class IN ('pure_pq', 'partial_pq')),
 			COUNT(DISTINCT d.apex_domain) FILTER (WHERE d.current_status = 'ok'),
-			COUNT(DISTINCT d.apex_domain) FILTER (WHERE d.current_status = 'ok' AND p.kex_pq_class IN ('hybrid_pq', 'pure_pq'))
+			COUNT(DISTINCT d.apex_domain) FILTER (WHERE d.current_status = 'ok' AND d.has_pq_kex = TRUE)
 		FROM domains d
 		LEFT JOIN tls_profiles p ON p.id = d.current_profile_id
 		WHERE %s
@@ -801,7 +1343,8 @@ func (r *Repository) queryScopeSummary(ctx context.Context, whereClause string) 
 	err := r.db.QueryRowContext(ctx, q).Scan(
 		&s.TotalDomains, &s.ScannedDomains, &s.PendingDomains,
 		&s.ReachableDomains, &s.UnreachableDomains,
-		&s.PQKexDomains, &s.HybridPQKexDomains, &s.PurePQKexDomains,
+		&s.ProbedDomains, &s.PartialProbeDomains,
+		&s.PQKexDomains, &s.HybridPQKexDomains, &s.PurePQKexDomains, &s.BothHybridAndPure,
 		&s.ClassicalKex, &s.LegacyKex,
 		&s.PQSigDomains, &s.WWFallbackDomains,
 		&s.UniqueLeafCerts, &s.UniqueCertsPQKex, &s.UniqueCertsPQSig,
@@ -869,10 +1412,21 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 	}
 	switch f.KexClass {
 	case "pq":
-		where = append(where, "p.kex_pq_class IN ('hybrid_pq', 'pure_pq')")
-	case "hybrid_pq", "pure_pq", "classical", "legacy":
-		where = append(where, fmt.Sprintf("p.kex_pq_class = $%d", argIdx))
-		args = append(args, f.KexClass)
+		where = append(where, "d.has_pq_kex = TRUE")
+	case "hybrid_pq":
+		where = append(where, "d.has_hybrid_pq_kex = TRUE")
+	case "pure_pq":
+		where = append(where, "d.has_pure_pq_kex = TRUE")
+	case "classical":
+		where = append(where, "d.has_pq_kex = FALSE AND p.kex_pq_class = 'classical'")
+	case "legacy":
+		where = append(where, "d.has_pq_kex = FALSE AND p.kex_pq_class = 'legacy'")
+	}
+	if f.PQAlgorithm == "none" {
+		where = append(where, "d.current_status = 'ok' AND d.has_pq_kex = FALSE")
+	} else if f.PQAlgorithm != "" {
+		where = append(where, fmt.Sprintf("$%d = ANY(d.supported_pq_kex)", argIdx))
+		args = append(args, f.PQAlgorithm)
 		argIdx++
 	}
 	if f.SigPQ == "pq" {
@@ -919,6 +1473,7 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 			d.host, d.effective_host, d.used_www_fallback, d.is_toplist, d.toplist_rank,
 			d.current_status,
 			COALESCE(p.tls_version, ''), COALESCE(p.key_exchange, ''), COALESCE(p.kex_pq_class, ''),
+			d.supported_pq_kex, d.pq_kex_probe_status,
 			COALESCE(p.leaf_sig_alg, ''), COALESCE(p.leaf_key_alg, ''), COALESCE(p.chain_sig_pq_class, ''),
 			COALESCE(c.issuer_org, ''), d.last_scanned_at
 		FROM domains d
@@ -943,15 +1498,18 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 	var items []DomainListItem
 	for rows.Next() {
 		var it DomainListItem
+		var sup pq.StringArray
 		if err := rows.Scan(
 			&it.Host, &it.EffectiveHost, &it.UsedWWFallback, &it.IsToplist, &it.ToplistRank,
 			&it.CurrentStatus,
 			&it.TLSVersion, &it.KeyExchange, &it.KexPQClass,
+			&sup, &it.PQProbeStatus,
 			&it.LeafSigAlg, &it.LeafKeyAlg, &it.ChainSigPQClass,
 			&it.IssuerOrg, &it.LastScannedAt,
 		); err != nil {
 			return nil, err
 		}
+		it.SupportedPQKex = []string(sup)
 		items = append(items, it)
 	}
 
@@ -969,10 +1527,11 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 	}, nil
 }
 
-// GetDomainDetail fetches a domain's latest TLS state, certificate chain, and history.
+// GetDomainDetail fetches a domain's latest TLS state, per-algorithm PQ support, certificate chain, and history.
 func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainDetail, error) {
 	d := &DomainDetail{}
 	var chainHash, leafHash []byte
+	var sup pq.StringArray
 	err := r.db.QueryRowContext(ctx, `
 		SELECT
 			d.id, d.host, d.apex_domain, d.effective_host, d.used_www_fallback,
@@ -980,6 +1539,7 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 			d.current_status, d.current_error,
 			COALESCE(p.tls_version, ''), COALESCE(p.cipher_suite, ''),
 			COALESCE(p.key_exchange, ''), COALESCE(p.kex_pq_class, ''),
+			d.supported_pq_kex, d.has_pq_kex, d.has_hybrid_pq_kex, d.has_pure_pq_kex, d.pq_kex_probe_status,
 			COALESCE(p.leaf_sig_alg, ''), COALESCE(p.leaf_key_alg, ''), COALESCE(p.leaf_key_bits, 0),
 			COALESCE(p.chain_sig_pq_class, ''), COALESCE(p.hello_retry_request, FALSE), COALESCE(p.alpn, ''),
 			d.current_chain_hash, d.current_leaf_cert_hash,
@@ -993,6 +1553,7 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 		&d.CurrentStatus, &d.CurrentError,
 		&d.TLSVersion, &d.CipherSuite,
 		&d.KeyExchange, &d.KexPQClass,
+		&sup, &d.HasPQKex, &d.HasHybridPQKex, &d.HasPurePQKex, &d.PQProbeStatus,
 		&d.LeafSigAlg, &d.LeafKeyAlg, &d.LeafKeyBits,
 		&d.ChainSigPQClass, &d.HelloRetryRequest, &d.ALPN,
 		&chainHash, &leafHash,
@@ -1000,6 +1561,36 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 	)
 	if err != nil {
 		return nil, err
+	}
+	d.SupportedPQKex = []string(sup)
+
+	// Load per-algorithm PQ key exchange support matrix in canonical order
+	if kRows, err := r.db.QueryContext(ctx, `
+		SELECT algorithm, pq_class, status, supported, hello_retry_request, error_message, last_probed_at, next_probe_at
+		FROM domain_kex_support
+		WHERE domain_id = $1
+	`, d.ID); err == nil {
+		byAlg := make(map[string]DomainKexSupport, len(scanner.PQProbeAlgorithms))
+		for kRows.Next() {
+			var ks DomainKexSupport
+			if err := kRows.Scan(&ks.Algorithm, &ks.PQClass, &ks.Status, &ks.Supported, &ks.HelloRetryRequest, &ks.ErrorMessage, &ks.LastProbedAt, &ks.NextProbeAt); err == nil {
+				byAlg[ks.Algorithm] = ks
+			}
+		}
+		kRows.Close()
+		if len(byAlg) > 0 {
+			for _, alg := range scanner.PQProbeAlgorithms {
+				if ks, ok := byAlg[alg.Name]; ok {
+					d.KexSupport = append(d.KexSupport, ks)
+				} else {
+					d.KexSupport = append(d.KexSupport, DomainKexSupport{
+						Algorithm: alg.Name,
+						PQClass:   alg.PQClass,
+						Status:    scanner.ProbeStatusPending,
+					})
+				}
+			}
+		}
 	}
 
 	if len(leafHash) > 0 {
@@ -1037,6 +1628,7 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 			h.effective_host, h.status,
 			COALESCE(p.tls_version, ''), COALESCE(p.cipher_suite, ''),
 			COALESCE(p.key_exchange, ''), COALESCE(p.kex_pq_class, ''),
+			h.supported_pq_kex,
 			COALESCE(p.leaf_sig_alg, ''), COALESCE(p.leaf_key_alg, ''), COALESCE(p.chain_sig_pq_class, ''),
 			h.first_seen_at, h.last_seen_at, h.seen_count
 		FROM domain_history h
@@ -1051,15 +1643,18 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 	defer rows.Close()
 	for rows.Next() {
 		var hi DomainHistoryItem
+		var hSup pq.StringArray
 		if err := rows.Scan(
 			&hi.EffectiveHost, &hi.Status,
 			&hi.TLSVersion, &hi.CipherSuite,
 			&hi.KeyExchange, &hi.KexPQClass,
+			&hSup,
 			&hi.LeafSigAlg, &hi.LeafKeyAlg, &hi.ChainSigPQClass,
 			&hi.FirstSeenAt, &hi.LastSeenAt, &hi.SeenCount,
 		); err != nil {
 			return nil, err
 		}
+		hi.SupportedPQKex = []string(hSup)
 		d.History = append(d.History, hi)
 	}
 

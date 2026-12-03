@@ -35,7 +35,20 @@
       <dd class="pqo-mono">{{.EffectiveHost}}:443</dd>
       <dt>TLS Version</dt>
       <dd class="pqo-mono">{{.TLSVersion}}</dd>
-      <dt>Handshake Key Exchange</dt>
+      <dt>Supported PQ KEX</dt>
+      <dd>
+        {{if .SupportedPQKex}}
+        <div class="pqo-alg-list">
+          {{range .SupportedPQKex}}
+          <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
+          {{end}}
+        </div>
+        {{else}}
+        <span class="uvy-status uvy-status--warn">None</span>
+        {{end}}
+        {{if ne .PQProbeStatus "complete"}}<span class="pqo-sub">PQ algorithm probing: {{.PQProbeStatus}}</span>{{end}}
+      </dd>
+      <dt>Default Negotiated KEX</dt>
       <dd>
         <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{kexLabel .KexPQClass}}</span>
         <span class="pqo-mono">{{.KeyExchange}}</span>
@@ -66,6 +79,44 @@
     </div>
     {{end}}
   </section>
+
+  {{if .KexSupport}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Post-Quantum Key Exchange Support Matrix</h2>
+      <span class="uvy-count">Probed individually via TLS 1.3</span>
+    </div>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Post-quantum key exchange support matrix">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Algorithm</th>
+            <th>Class</th>
+            <th>Support</th>
+            <th>HRR</th>
+            <th>Last Probed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .KexSupport}}
+          <tr>
+            <td class="pqo-mono">{{.Algorithm}}</td>
+            <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
+            <td>
+              <span class="uvy-status {{probeStatusBadgeClass .Status}}">{{probeStatusLabel .Status}}</span>
+              {{if and (eq .Status "error") .ErrorMessage}}<span class="pqo-sub">{{.ErrorMessage}}</span>{{end}}
+            </td>
+            <td>{{if .Supported}}{{if .HelloRetryRequest}}<span class="uvy-badge">HRR</span>{{else}}No{{end}}{{else}}—{{end}}</td>
+            <td class="pqo-mono">
+              {{if .LastProbedAt.Valid}}{{fmtNullTime .LastProbedAt}}{{else if .NextProbeAt.Valid}}Scheduled {{fmtNullTime .NextProbeAt}}{{else}}—{{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
 
   {{if .Certificates}}
   <section class="uvy-panel">
@@ -118,7 +169,8 @@
             <th>Last Seen</th>
             <th>Status</th>
             <th>TLS</th>
-            <th>Key Exchange</th>
+            <th>Supported PQ KEX</th>
+            <th>Default KEX</th>
             <th>Leaf Signature</th>
             <th class="num">Scans</th>
           </tr>
@@ -130,6 +182,7 @@
             <td class="pqo-mono">{{fmtDate .LastSeenAt}}</td>
             <td><span class="uvy-status {{statusBadgeClass .Status}}">{{statusLabel .Status}}</span></td>
             <td class="pqo-mono">{{if .TLSVersion}}{{.TLSVersion}}{{else}}—{{end}}</td>
+            <td class="pqo-mono">{{if .SupportedPQKex}}{{joinAlgs .SupportedPQKex}}{{else}}None{{end}}</td>
             <td class="pqo-mono">{{if .KeyExchange}}{{.KeyExchange}}{{else}}—{{end}}</td>
             <td class="pqo-mono">{{if .LeafSigAlg}}{{.LeafSigAlg}}{{else}}—{{end}}</td>
             <td class="num">{{.SeenCount}}</td>

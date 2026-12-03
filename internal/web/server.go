@@ -166,6 +166,49 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 				return "uvy-status--danger"
 			}
 		},
+		"probeStatusLabel": func(s string) string {
+			switch s {
+			case scanner.ProbeStatusSupported:
+				return "Supported"
+			case scanner.ProbeStatusUnsupported:
+				return "Unsupported"
+			case scanner.ProbeStatusPending:
+				return "Scheduled"
+			case scanner.ProbeStatusError:
+				return "Probe Error"
+			default:
+				return s
+			}
+		},
+		"probeStatusBadgeClass": func(s string) string {
+			switch s {
+			case scanner.ProbeStatusSupported:
+				return "uvy-status--ok"
+			case scanner.ProbeStatusUnsupported:
+				return "uvy-status--warn"
+			case scanner.ProbeStatusPending:
+				return "uvy-status--info"
+			case scanner.ProbeStatusError:
+				return "uvy-status--danger"
+			default:
+				return ""
+			}
+		},
+		"algBadgeClass": func(alg string) string {
+			if a, ok := scanner.LookupPQAlgorithm(alg); ok {
+				if a.PQClass == scanner.PQClassPurePQ {
+					return "uvy-status--ok"
+				}
+				return "uvy-status--info"
+			}
+			return "uvy-status--info"
+		},
+		"joinAlgs": func(algs []string) string {
+			if len(algs) == 0 {
+				return "None"
+			}
+			return strings.Join(algs, ", ")
+		},
 		"add": func(a, b int) int { return a + b },
 		"sub": func(a, b int) int { return a - b },
 		"shortHash": func(h string) string {
@@ -305,14 +348,15 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 		page = 1
 	}
 	filter := db.DomainListFilter{
-		Query:      strings.TrimSpace(q.Get("q")),
-		KexClass:   strings.TrimSpace(q.Get("kex")),
-		SigPQ:      strings.TrimSpace(q.Get("sig")),
-		TLSVersion: strings.TrimSpace(q.Get("tls")),
-		Status:     strings.TrimSpace(q.Get("status")),
-		Source:     strings.TrimSpace(q.Get("source")),
-		Page:       page,
-		PageSize:   50,
+		Query:       strings.TrimSpace(q.Get("q")),
+		KexClass:    strings.TrimSpace(q.Get("kex")),
+		PQAlgorithm: strings.TrimSpace(q.Get("alg")),
+		SigPQ:       strings.TrimSpace(q.Get("sig")),
+		TLSVersion:  strings.TrimSpace(q.Get("tls")),
+		Status:      strings.TrimSpace(q.Get("status")),
+		Source:      strings.TrimSpace(q.Get("source")),
+		Page:        page,
+		PageSize:    50,
 	}
 	result, err := s.repo.BrowseDomains(r.Context(), filter)
 	if err != nil {
@@ -335,6 +379,7 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	data := s.baseData("domains", "Browse Domains — Post Quantum Observatory")
 	data["Filter"] = filter
 	data["Result"] = result
+	data["PQAlgorithms"] = scanner.PQProbeAlgorithms
 	s.renderPage(w, "domains.html", data)
 }
 

@@ -1,15 +1,24 @@
 {{define "content"}}
 <div class="uvy-page-header">
   <h1>Methodology</h1>
-  <p class="uvy-lead">How Post Quantum Observatory measures post-quantum readiness in TLS across the Internet.</p>
+  <p class="uvy-lead">How Post Quantum Observatory measures which post-quantum TLS algorithms are supported across the Internet.</p>
 </div>
 
 <article class="article">
-  <h2>Two Dimensions of Post-Quantum TLS</h2>
-  <p>Transitioning TLS to post-quantum cryptography affects two distinct layers of every handshake:</p>
+  <h2>Why Multiple Paced TLS Connections Are Required</h2>
+  <p>A single TLS handshake negotiates only <strong>one</strong> key exchange group&mdash;whichever single algorithm the server chooses from the client's offered list. Because most servers select <code>X25519MLKEM768</code> when offered alongside other post-quantum groups (or prefer a classical curve like <code>X25519</code> even when PQ is enabled), a single connection cannot reveal <em>which</em> post-quantum algorithms a site actually supports.</p>
+  <p>To measure true per-algorithm support without triggering rate limits or WAF blocking, Post Quantum Observatory separates discovery into:</p>
+  <ol>
+    <li><strong>Baseline Handshake:</strong> A standard TLS handshake offering all supported post-quantum and classical groups to determine reachability, negotiated TLS version, default preferred key exchange, cipher suite, ALPN, and the full certificate chain. If the server only negotiates TLS 1.2 or older, all TLS 1.3 PQ KEMs are recorded as unsupported without extra connections.</li>
+    <li><strong>Staggered Per-Algorithm PQ Probes:</strong> For reachable TLS 1.3 domains, each remaining post-quantum key exchange group&mdash;<code>X25519MLKEM768</code>, <code>SecP256r1MLKEM768</code>, <code>SecP384r1MLKEM1024</code>, and <code>ML-KEM-1024</code>&mdash;is probed individually with a dedicated TLS 1.3 ClientHello offering exclusively that group. In the background survey, probes to the same domain are spaced over time (interleaved across other domains) so no single site receives a burst of connections.</li>
+  </ol>
+
+  <h2>Interpreting Multi-Algorithm Statistics</h2>
   <ul>
-    <li><strong>Handshake Key Exchange (KEM):</strong> Protects session confidentiality against "harvest now, decrypt later" attacks. The scanner advertises standardized post-quantum and hybrid key exchange groups first (<code>X25519MLKEM768</code>, <code>SecP256r1MLKEM768</code>, <code>SecP384r1MLKEM1024</code>, and <code>ML-KEM-1024</code>) before classical curves (<code>X25519</code>, <code>P-256</code>, <code>P-384</code>, <code>P-521</code>).</li>
-    <li><strong>Certificate Signatures &amp; Public Keys:</strong> Protects server authentication against quantum forgery. The scanner inspects the presented leaf and intermediate certificates for post-quantum signature algorithms (such as <code>ML-DSA-44</code>, <code>ML-DSA-65</code>, <code>ML-DSA-87</code>, and <code>SLH-DSA</code>) alongside classical RSA, ECDSA, and Ed25519 algorithms.</li>
+    <li><strong>Per-Algorithm Support (Independent):</strong> Because a site can support multiple PQ algorithms simultaneously, each algorithm's adoption percentage is calculated independently against reachable domains that have been probed for that algorithm. These percentages do not sum to 100%.</li>
+    <li><strong>Supported PQ Algorithm Combinations (Mutually Exclusive):</strong> Across domains where all four PQ probes have completed, the combinations table groups domains by their exact set of supported PQ algorithms (summing to 100%).</li>
+    <li><strong>Default Negotiated Key Exchange (Baseline):</strong> Reports what servers negotiate by default when offered our full preference order, highlighting classical curves (<code>X25519</code>, <code>P-256</code>, <code>P-384</code>) and server preference behavior.</li>
+    <li><strong>Certificate Signatures &amp; Public Keys:</strong> Inspects every presented leaf and intermediate certificate for NIST post-quantum signature algorithms (<code>ML-DSA-44</code>, <code>ML-DSA-65</code>, <code>ML-DSA-87</code>, <code>SLH-DSA</code>) alongside classical RSA, ECDSA, and Ed25519.</li>
   </ul>
 
   <h2>Apex Domains vs. Subdomains</h2>
@@ -19,9 +28,6 @@
   <p>CDN and shared-hosting deployments frequently serve hundreds of domains using a single multi-SAN leaf certificate. To prevent shared backends from distorting adoption numbers, the overview reports both <strong>By Domain</strong> percentages and <strong>Deduplicated (Unique Leaf Certificate)</strong> percentages, plus a breakdown of the most widely shared certificates.</p>
 
   <h2>Handling Unreachable &amp; Failing Domains</h2>
-  <p>Domains that fail DNS resolution (<code>NXDOMAIN</code>), refuse TCP port 443, time out, or fail the TLS handshake are categorized separately and subjected to progressive exponential backoff (1 day &rarr; 3 days &rarr; 7 days &rarr; 14 days &rarr; 30 days &rarr; 90 days; persistent <code>NXDOMAIN</code> jumps to 90 days after 3 consecutive failures). This prevents dead domains from consuming weekly crawl capacity while keeping reachability transparent in the statistics.</p>
-
-  <h2>Single-Worker Rate Limiting &amp; History Efficiency</h2>
-  <p>A single background worker scans strictly one domain at a time, prioritizing on-demand user submissions ahead of the weekly rescan cycle. Historical observations are change-tracked: repeated identical scans extend the existing observation interval rather than inserting duplicate rows, keeping long-term storage compact while preserving exact transition dates.</p>
+  <p>Domains that fail DNS resolution (<code>NXDOMAIN</code>), refuse TCP port 443, time out, or fail the TLS handshake are categorized separately and subjected to progressive exponential backoff (1 day &rarr; 3 days &rarr; 7 days &rarr; 14 days &rarr; 30 days &rarr; 90 days; persistent <code>NXDOMAIN</code> jumps to 90 days after 3 failures). This prevents dead domains from consuming weekly crawl capacity while keeping reachability transparent in the statistics.</p>
 </article>
 {{end}}

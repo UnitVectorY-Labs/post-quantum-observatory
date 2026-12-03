@@ -136,11 +136,13 @@ func newRootCmd() *cobra.Command {
 				}, newLogger(verbose))
 			case "worker":
 				wcfg := worker.Config{
-					ScanInterval:   envDuration("PQO_SCAN_INTERVAL", 1*time.Second),
-					IdleInterval:   envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
-					RescanInterval: time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
-					ScanTimeout:    envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
-					MaxToplistRank: envInt("PQO_MAX_TOPLIST_RANK", 0),
+					ScanInterval:       envDuration("PQO_SCAN_INTERVAL", 1*time.Second),
+					IdleInterval:       envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
+					RescanInterval:     time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
+					ScanTimeout:        envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
+					ProbeSpacing:       envDuration("PQO_PROBE_SPACING", 10*time.Minute),
+					OnDemandProbeDelay: envDuration("PQO_ONDEMAND_PROBE_DELAY", 500*time.Millisecond),
+					MaxToplistRank:     envInt("PQO_MAX_TOPLIST_RANK", 0),
 				}
 				return runWorker(cmd.Context(), dbf.toConfig(), wcfg, newLogger(verbose))
 			case "migrate":
@@ -194,7 +196,7 @@ func newRootCmd() *cobra.Command {
 	serveWebCmd.Flags().DurationVar(&webCooldown, "domain-cooldown", 10*time.Minute, "Per-domain rescan cooldown (env: PQO_DOMAIN_COOLDOWN)")
 
 	// worker
-	var wScanInterval, wIdleInterval, wTimeout time.Duration
+	var wScanInterval, wIdleInterval, wTimeout, wProbeSpacing, wOnDemandDelay time.Duration
 	var wRescanDays, wMaxRank int
 	var workerDB dbFlags
 	workerCmd := &cobra.Command{
@@ -202,11 +204,13 @@ func newRootCmd() *cobra.Command {
 		Short: "Run the single-threaded background TLS scanner worker",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := worker.Config{
-				ScanInterval:   wScanInterval,
-				IdleInterval:   wIdleInterval,
-				RescanInterval: time.Duration(wRescanDays) * 24 * time.Hour,
-				ScanTimeout:    wTimeout,
-				MaxToplistRank: wMaxRank,
+				ScanInterval:       wScanInterval,
+				IdleInterval:       wIdleInterval,
+				RescanInterval:     time.Duration(wRescanDays) * 24 * time.Hour,
+				ScanTimeout:        wTimeout,
+				ProbeSpacing:       wProbeSpacing,
+				OnDemandProbeDelay: wOnDemandDelay,
+				MaxToplistRank:     wMaxRank,
 			}
 			if !cmd.Flags().Changed("scan-interval") {
 				cfg.ScanInterval = envDuration("PQO_SCAN_INTERVAL", 1*time.Second)
@@ -220,6 +224,12 @@ func newRootCmd() *cobra.Command {
 			if !cmd.Flags().Changed("scan-timeout") {
 				cfg.ScanTimeout = envDuration("PQO_SCAN_TIMEOUT", 10*time.Second)
 			}
+			if !cmd.Flags().Changed("probe-spacing") {
+				cfg.ProbeSpacing = envDuration("PQO_PROBE_SPACING", 10*time.Minute)
+			}
+			if !cmd.Flags().Changed("ondemand-probe-delay") {
+				cfg.OnDemandProbeDelay = envDuration("PQO_ONDEMAND_PROBE_DELAY", 500*time.Millisecond)
+			}
 			if !cmd.Flags().Changed("max-toplist-rank") {
 				cfg.MaxToplistRank = envInt("PQO_MAX_TOPLIST_RANK", 0)
 			}
@@ -227,10 +237,12 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	addDBFlags(workerCmd, &workerDB)
-	workerCmd.Flags().DurationVar(&wScanInterval, "scan-interval", 1*time.Second, "Delay between background scans (env: PQO_SCAN_INTERVAL)")
-	workerCmd.Flags().DurationVar(&wIdleInterval, "idle-interval", 5*time.Second, "Sleep when no domains are due (env: PQO_IDLE_INTERVAL)")
+	workerCmd.Flags().DurationVar(&wScanInterval, "scan-interval", 1*time.Second, "Delay between background scans/probes (env: PQO_SCAN_INTERVAL)")
+	workerCmd.Flags().DurationVar(&wIdleInterval, "idle-interval", 5*time.Second, "Sleep when no domains or probes are due (env: PQO_IDLE_INTERVAL)")
 	workerCmd.Flags().IntVar(&wRescanDays, "rescan-days", 7, "Days between scheduled rescans (env: PQO_RESCAN_DAYS)")
-	workerCmd.Flags().DurationVar(&wTimeout, "scan-timeout", 10*time.Second, "Per-domain TLS scan timeout (env: PQO_SCAN_TIMEOUT)")
+	workerCmd.Flags().DurationVar(&wTimeout, "scan-timeout", 10*time.Second, "Per-connection TLS scan timeout (env: PQO_SCAN_TIMEOUT)")
+	workerCmd.Flags().DurationVar(&wProbeSpacing, "probe-spacing", 10*time.Minute, "Minimum spacing between staggered PQ algorithm probes to the same domain (env: PQO_PROBE_SPACING)")
+	workerCmd.Flags().DurationVar(&wOnDemandDelay, "ondemand-probe-delay", 500*time.Millisecond, "Delay between sequential PQ probes for on-demand /inspect scans (env: PQO_ONDEMAND_PROBE_DELAY)")
 	workerCmd.Flags().IntVar(&wMaxRank, "max-toplist-rank", 0, "Maximum toplist rank to crawl, 0 = unlimited (env: PQO_MAX_TOPLIST_RANK)")
 
 	// migrate
@@ -334,7 +346,7 @@ func newRootCmd() *cobra.Command {
 	ingestCmd.Flags().IntVar(&tlLimit, "limit", 10000, "Maximum number of top domains to import")
 
 	// scan (single-domain CLI test tool, no DB required)
-	var scanTimeout time.Duration
+	var scanTimeout, scanProbeDelay time.Duration
 	var scanNoWW bool
 	scanCmd := &cobra.Command{
 		Use:   "scan <domain>",
@@ -346,7 +358,7 @@ func newRootCmd() *cobra.Command {
 				return err
 			}
 			sc := scanner.New(scanTimeout)
-			res := sc.Scan(cmd.Context(), host, !scanNoWW && host == domain.ApexDomain(host))
+			res := sc.ScanWithProbes(cmd.Context(), host, !scanNoWW && host == domain.ApexDomain(host), scanProbeDelay)
 			fmt.Printf("Host:            %s\n", res.RequestedHost)
 			fmt.Printf("Effective Host:  %s (www fallback: %v)\n", res.EffectiveHost, res.UsedWWFallback)
 			fmt.Printf("Status:          %s\n", res.Status)
@@ -356,14 +368,23 @@ func newRootCmd() *cobra.Command {
 			}
 			fmt.Printf("TLS Version:     %s\n", res.TLSVersion)
 			fmt.Printf("Cipher Suite:    %s\n", res.CipherSuite)
-			fmt.Printf("Key Exchange:    %s (%s)\n", res.KeyExchange, res.KexPQClass)
+			fmt.Printf("Default KEX:     %s (%s)\n", res.KeyExchange, res.KexPQClass)
 			fmt.Printf("Leaf Signature:  %s (chain class: %s)\n", res.LeafSigAlg, res.ChainSigPQClass)
 			fmt.Printf("Leaf Public Key: %s\n", res.LeafKeyAlg)
+			fmt.Printf("PQ Key Exchange Support:\n")
+			for _, p := range res.KexProbes {
+				extra := ""
+				if p.HelloRetryRequest {
+					extra = " [HRR]"
+				}
+				fmt.Printf("  %-20s %-10s %s%s\n", p.Algorithm, "("+p.PQClass+")", p.Status, extra)
+			}
 			fmt.Printf("Duration:        %dms\n", res.DurationMs)
 			return nil
 		},
 	}
 	scanCmd.Flags().DurationVar(&scanTimeout, "timeout", 10*time.Second, "TLS handshake timeout")
+	scanCmd.Flags().DurationVar(&scanProbeDelay, "probe-delay", 500*time.Millisecond, "Delay between sequential PQ algorithm probes")
 	scanCmd.Flags().BoolVar(&scanNoWW, "no-www-fallback", false, "Disable www. fallback for apex domains")
 
 	root.AddCommand(serveWebCmd, workerCmd, migrateCmd, ingestCmd, scanCmd)

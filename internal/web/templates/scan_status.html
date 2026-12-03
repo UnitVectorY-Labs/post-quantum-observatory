@@ -10,7 +10,7 @@
     <span class="uvy-spinner" aria-hidden="true"></span>
     <div>
       <p><strong>Scanning <span class="pqo-mono">{{.Host}}</span>...</strong></p>
-      <p class="uvy-hint">Queued for the background worker (job #{{.JobID}} · status: {{.Status}}). This panel updates automatically.</p>
+      <p class="uvy-hint">Probing TLS baseline and post-quantum key exchange algorithms (job #{{.JobID}} · status: {{.Status}}). This panel updates automatically.</p>
     </div>
   </div>
 </div>
@@ -31,7 +31,19 @@
     <dd class="pqo-mono">{{.Domain.EffectiveHost}}:443{{if .Domain.UsedWWFallback}} (www fallback){{end}}</dd>
     <dt>TLS Version</dt>
     <dd class="pqo-mono">{{.Domain.TLSVersion}}</dd>
-    <dt>Key Exchange</dt>
+    <dt>Supported PQ KEX</dt>
+    <dd>
+      {{if .Domain.SupportedPQKex}}
+      <div class="pqo-alg-list">
+        {{range .Domain.SupportedPQKex}}
+        <span class="uvy-status {{algBadgeClass .}} pqo-mono">{{.}}</span>
+        {{end}}
+      </div>
+      {{else}}
+      <span class="uvy-status uvy-status--warn">None</span>
+      {{end}}
+    </dd>
+    <dt>Default Negotiated KEX</dt>
     <dd><span class="uvy-status {{kexBadgeClass .Domain.KexPQClass}}">{{kexLabel .Domain.KexPQClass}}</span> <span class="pqo-mono">{{.Domain.KeyExchange}}</span></dd>
     <dt>Certificate Signatures</dt>
     <dd><span class="uvy-status {{sigBadgeClass .Domain.ChainSigPQClass}}">{{sigLabel .Domain.ChainSigPQClass}}</span> <span class="pqo-mono">{{.Domain.LeafSigAlg}} ({{.Domain.LeafKeyAlg}})</span></dd>
