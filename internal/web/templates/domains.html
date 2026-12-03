@@ -1,0 +1,57 @@
+{{define "content"}}
+<div class="uvy-page-header">
+  <h1>Browse Surveyed Domains</h1>
+  <p class="uvy-lead">Explore popular domains from the weekly survey and community submissions that opted into public listing.</p>
+</div>
+
+<section class="uvy-panel">
+  <form class="uvy-toolbar" method="get" action="/domains"
+        hx-get="/domains" hx-target="#domains-table-container" hx-push-url="true" hx-trigger="submit, change delay:150ms">
+    <div class="uvy-field">
+      <label for="f-q">Search domain</label>
+      <input id="f-q" name="q" type="search" class="uvy-input--mono" value="{{.Filter.Query}}" placeholder="Filter by hostname...">
+    </div>
+    <div class="uvy-field uvy-field--fit">
+      <label for="f-kex">Key exchange</label>
+      <select id="f-kex" name="kex">
+        <option value="">All</option>
+        <option value="pq"{{if eq .Filter.KexClass "pq"}} selected{{end}}>Any Post-Quantum</option>
+        <option value="hybrid_pq"{{if eq .Filter.KexClass "hybrid_pq"}} selected{{end}}>Hybrid PQ</option>
+        <option value="pure_pq"{{if eq .Filter.KexClass "pure_pq"}} selected{{end}}>Pure PQ</option>
+        <option value="classical"{{if eq .Filter.KexClass "classical"}} selected{{end}}>Classical</option>
+        <option value="legacy"{{if eq .Filter.KexClass "legacy"}} selected{{end}}>Legacy</option>
+      </select>
+    </div>
+    <div class="uvy-field uvy-field--fit">
+      <label for="f-sig">Signatures</label>
+      <select id="f-sig" name="sig">
+        <option value="">All</option>
+        <option value="pq"{{if eq .Filter.SigPQ "pq"}} selected{{end}}>Post-Quantum</option>
+        <option value="classical"{{if eq .Filter.SigPQ "classical"}} selected{{end}}>Classical</option>
+      </select>
+    </div>
+    <div class="uvy-field uvy-field--fit">
+      <label for="f-status">Status</label>
+      <select id="f-status" name="status">
+        <option value="">All</option>
+        <option value="ok"{{if eq .Filter.Status "ok"}} selected{{end}}>Reachable</option>
+        <option value="error"{{if eq .Filter.Status "error"}} selected{{end}}>Unreachable / Error</option>
+        <option value="pending"{{if eq .Filter.Status "pending"}} selected{{end}}>Pending</option>
+      </select>
+    </div>
+    <div class="uvy-field uvy-field--fit">
+      <label for="f-source">Source</label>
+      <select id="f-source" name="source">
+        <option value="">All Public</option>
+        <option value="toplist"{{if eq .Filter.Source "toplist"}} selected{{end}}>Top Domains</option>
+        <option value="submission"{{if eq .Filter.Source "submission"}} selected{{end}}>Public Submissions</option>
+      </select>
+    </div>
+    <button class="uvy-button uvy-button--primary" type="submit">Filter</button>
+  </form>
+
+  <div id="domains-table-container">
+    {{template "domains_table" .}}
+  </div>
+</section>
+{{end}}

@@ -1,0 +1,82 @@
+/* Post Quantum Observatory application styles layered on uvy.css tokens */
+
+.pqo-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: var(--uvy-space-5);
+}
+
+.pqo-bar-cell {
+  min-width: 8rem;
+}
+
+.pqo-bar-track {
+  height: 0.5rem;
+  background: var(--uvy-sunken);
+  border: 1px solid var(--uvy-border);
+  border-radius: var(--uvy-radius-tag);
+  overflow: hidden;
+}
+
+.pqo-bar-fill {
+  height: 100%;
+  background: var(--uvy-chart-1);
+  border-radius: var(--uvy-radius-tag);
+}
+
+.pqo-bar-fill--pq {
+  background: var(--uvy-ok);
+}
+
+.pqo-bar-fill--hybrid {
+  background: var(--uvy-chart-2);
+}
+
+.pqo-bar-fill--warn {
+  background: var(--uvy-warn);
+}
+
+.pqo-bar-fill--danger {
+  background: var(--uvy-danger);
+}
+
+.pqo-sub {
+  display: block;
+  font-size: var(--uvy-text-xs);
+  color: var(--uvy-text-muted);
+  font-family: var(--uvy-font-mono);
+}
+
+.pqo-form-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--uvy-space-3);
+  align-items: flex-end;
+}
+
+.pqo-form-inline .uvy-field {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.pqo-mono {
+  font-family: var(--uvy-font-mono);
+  word-break: break-word;
+}
+
+.pqo-poll-box {
+  display: flex;
+  align-items: center;
+  gap: var(--uvy-space-3);
+}
+
+.htmx-indicator {
+  display: none;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uvy-space-2);
+}

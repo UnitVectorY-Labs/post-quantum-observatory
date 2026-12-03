@@ -1,0 +1,69 @@
+{{define "domains_table"}}
+<div style="margin-top: var(--uvy-space-4);">
+  <p class="uvy-count">Showing {{len .Result.Items}} of {{.Result.TotalCount}} domains (page {{.Result.Page}} of {{.Result.TotalPages}})</p>
+  {{if .Result.Items}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="Surveyed domains">
+    <table class="uvy-table--compact uvy-table--interactive">
+      <thead>
+        <tr>
+          <th class="num">Rank</th>
+          <th>Domain</th>
+          <th>Status</th>
+          <th>TLS</th>
+          <th>Key Exchange</th>
+          <th>Leaf Signature</th>
+          <th>Issuer</th>
+          <th>Last Scanned</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Result.Items}}
+        <tr>
+          <td class="num">{{if .ToplistRank.Valid}}#{{.ToplistRank.Int32}}{{else}}—{{end}}</td>
+          <td class="pqo-mono">
+            <a href="/domain/{{.Host}}">{{.Host}}</a>
+            {{if .UsedWWFallback}}<span class="pqo-sub">via {{.EffectiveHost}}</span>{{end}}
+          </td>
+          <td><span class="uvy-status {{statusBadgeClass .CurrentStatus}}">{{statusLabel .CurrentStatus}}</span></td>
+          <td class="pqo-mono">{{if .TLSVersion}}{{.TLSVersion}}{{else}}—{{end}}</td>
+          <td>
+            {{if .KeyExchange}}
+              <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{.KeyExchange}}</span>
+            {{else}}—{{end}}
+          </td>
+          <td>
+            {{if .LeafSigAlg}}
+              <span class="pqo-mono">{{.LeafSigAlg}}</span>
+              <span class="pqo-sub">{{.LeafKeyAlg}}</span>
+            {{else}}—{{end}}
+          </td>
+          <td>{{if .IssuerOrg}}{{.IssuerOrg}}{{else}}—{{end}}</td>
+          <td class="pqo-mono">{{fmtNullTime .LastScannedAt}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  {{if gt .Result.TotalPages 1}}
+  <nav class="uvy-pagination" aria-label="Pagination" style="margin-top: var(--uvy-space-4);">
+    {{if gt .Result.Page 1}}
+    <a class="uvy-button uvy-button--quiet uvy-button--small"
+       href="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
+       hx-get="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{sub .Result.Page 1}}"
+       hx-target="#domains-table-container" hx-push-url="true">Previous</a>
+    {{end}}
+    <span class="uvy-count">Page {{.Result.Page}} / {{.Result.TotalPages}}</span>
+    {{if lt .Result.Page .Result.TotalPages}}
+    <a class="uvy-button uvy-button--quiet uvy-button--small"
+       href="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
+       hx-get="/domains?q={{.Filter.Query}}&kex={{.Filter.KexClass}}&sig={{.Filter.SigPQ}}&status={{.Filter.Status}}&source={{.Filter.Source}}&page={{add .Result.Page 1}}"
+       hx-target="#domains-table-container" hx-push-url="true">Next</a>
+    {{end}}
+  </nav>
+  {{end}}
+  {{else}}
+  <div class="uvy-empty"><p>No matching domains found.</p></div>
+  {{end}}
+</div>
+{{end}}

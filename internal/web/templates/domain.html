@@ -1,0 +1,147 @@
+{{define "content"}}
+{{with .Domain}}
+<nav class="uvy-breadcrumbs" aria-label="Breadcrumb">
+  <a href="/">Overview</a>
+  <a href="/domains">Browse</a>
+  <span>{{.Host}}</span>
+</nav>
+
+<div class="uvy-page-header">
+  <h1 class="pqo-mono">{{.Host}}</h1>
+  <p class="uvy-lead">
+    {{if .ToplistRank.Valid}}Top-domain rank #{{.ToplistRank.Int32}} · {{end}}
+    {{if .UsedWWFallback}}Scanned via <code class="pqo-mono">{{.EffectiveHost}}</code> (apex fallback) · {{end}}
+    Last scanned {{fmtNullTime .LastScannedAt}}
+  </p>
+</div>
+
+<div class="uvy-stack">
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Post-Quantum Readiness</h2>
+      <form method="post" action="/inspect" hx-post="/inspect" hx-target="#rescan-result" hx-swap="innerHTML">
+        <input type="hidden" name="domain" value="{{.Host}}">
+        {{if .PublicConsent}}<input type="hidden" name="public_consent" value="true">{{end}}
+        <button class="uvy-button uvy-button--quiet uvy-button--small" type="submit">Request Rescan</button>
+      </form>
+    </div>
+    <div id="rescan-result"></div>
+
+    {{if eq .CurrentStatus "ok"}}
+    <dl class="uvy-kv">
+      <dt>Reachability</dt>
+      <dd><span class="uvy-status uvy-status--ok">Reachable</span></dd>
+      <dt>Scanned Endpoint</dt>
+      <dd class="pqo-mono">{{.EffectiveHost}}:443</dd>
+      <dt>TLS Version</dt>
+      <dd class="pqo-mono">{{.TLSVersion}}</dd>
+      <dt>Handshake Key Exchange</dt>
+      <dd>
+        <span class="uvy-status {{kexBadgeClass .KexPQClass}}">{{kexLabel .KexPQClass}}</span>
+        <span class="pqo-mono">{{.KeyExchange}}</span>
+        {{if .HelloRetryRequest}}<span class="uvy-badge">HRR</span>{{end}}
+      </dd>
+      <dt>Cipher Suite</dt>
+      <dd class="pqo-mono">{{.CipherSuite}}</dd>
+      <dt>Certificate Signatures</dt>
+      <dd>
+        <span class="uvy-status {{sigBadgeClass .ChainSigPQClass}}">{{sigLabel .ChainSigPQClass}}</span>
+        <span class="pqo-mono">Leaf: {{.LeafSigAlg}} ({{.LeafKeyAlg}})</span>
+      </dd>
+      {{if .ALPN}}
+      <dt>ALPN</dt>
+      <dd class="pqo-mono">{{.ALPN}}</dd>
+      {{end}}
+      {{if gt .SharedCertCount 1}}
+      <dt>Shared Certificate</dt>
+      <dd>Leaf certificate is shared by <strong>{{.SharedCertCount}}</strong> surveyed domains</dd>
+      {{end}}
+      <dt>Total Scans</dt>
+      <dd>{{.TotalScans}} · Next scheduled: {{fmtNullTime .NextScanAt}}</dd>
+    </dl>
+    {{else}}
+    <div class="uvy-alert uvy-alert--danger">
+      <p><strong>{{statusLabel .CurrentStatus}}</strong>{{if .CurrentError}}: {{.CurrentError}}{{end}}</p>
+      <p class="uvy-hint">Consecutive failures: {{.ConsecutiveFailures}} · Next retry scheduled: {{fmtNullTime .NextScanAt}}</p>
+    </div>
+    {{end}}
+  </section>
+
+  {{if .Certificates}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Presented Certificate Chain</h2>
+      <span class="uvy-count">{{len .Certificates}} certificate(s)</span>
+    </div>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Certificate chain">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Subject CN</th>
+            <th>Issuer</th>
+            <th>Public Key</th>
+            <th>Signature Algorithm</th>
+            <th class="num">SANs</th>
+            <th>Valid Until</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Certificates}}
+          <tr>
+            <td class="num">{{.Position}}</td>
+            <td class="pqo-mono">{{if .SubjectCN}}{{.SubjectCN}}{{else}}&lt;none&gt;{{end}}<span class="pqo-sub">{{shortHash .CertHashHex}}</span></td>
+            <td>{{if .IssuerOrg}}{{.IssuerOrg}}{{else}}{{.IssuerCN}}{{end}}</td>
+            <td class="pqo-mono">{{.PublicKeyAlg}}{{if .IsPQKey}} <span class="uvy-status uvy-status--ok">PQ</span>{{end}}</td>
+            <td class="pqo-mono">{{.SignatureAlg}}{{if .IsPQSig}} <span class="uvy-status uvy-status--ok">PQ</span>{{end}}</td>
+            <td class="num">{{.SANCount}}</td>
+            <td class="pqo-mono">{{fmtDate .NotAfter}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Observed Algorithm History</h2>
+      <span class="uvy-count">{{len .History}} change interval(s)</span>
+    </div>
+    {{if .History}}
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Algorithm history">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>First Seen</th>
+            <th>Last Seen</th>
+            <th>Status</th>
+            <th>TLS</th>
+            <th>Key Exchange</th>
+            <th>Leaf Signature</th>
+            <th class="num">Scans</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .History}}
+          <tr>
+            <td class="pqo-mono">{{fmtDate .FirstSeenAt}}</td>
+            <td class="pqo-mono">{{fmtDate .LastSeenAt}}</td>
+            <td><span class="uvy-status {{statusBadgeClass .Status}}">{{statusLabel .Status}}</span></td>
+            <td class="pqo-mono">{{if .TLSVersion}}{{.TLSVersion}}{{else}}—{{end}}</td>
+            <td class="pqo-mono">{{if .KeyExchange}}{{.KeyExchange}}{{else}}—{{end}}</td>
+            <td class="pqo-mono">{{if .LeafSigAlg}}{{.LeafSigAlg}}{{else}}—{{end}}</td>
+            <td class="num">{{.SeenCount}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="uvy-empty"><p>No history recorded yet.</p></div>
+    {{end}}
+  </section>
+</div>
+{{end}}
+{{end}}

@@ -1,0 +1,7 @@
+DROP TABLE IF EXISTS daily_stats;
+DROP TABLE IF EXISTS scan_queue;
+DROP TABLE IF EXISTS domain_history;
+DROP TABLE IF EXISTS domains;
+DROP TABLE IF EXISTS chains;
+DROP TABLE IF EXISTS certificates;
+DROP TABLE IF EXISTS tls_profiles;

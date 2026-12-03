@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="uvy-page-header">
+  <h1>Methodology</h1>
+  <p class="uvy-lead">How Post Quantum Observatory measures post-quantum readiness in TLS across the Internet.</p>
+</div>
+
+<article class="article">
+  <h2>Two Dimensions of Post-Quantum TLS</h2>
+  <p>Transitioning TLS to post-quantum cryptography affects two distinct layers of every handshake:</p>
+  <ul>
+    <li><strong>Handshake Key Exchange (KEM):</strong> Protects session confidentiality against "harvest now, decrypt later" attacks. The scanner advertises standardized post-quantum and hybrid key exchange groups first (<code>X25519MLKEM768</code>, <code>SecP256r1MLKEM768</code>, <code>SecP384r1MLKEM1024</code>, and <code>ML-KEM-1024</code>) before classical curves (<code>X25519</code>, <code>P-256</code>, <code>P-384</code>, <code>P-521</code>).</li>
+    <li><strong>Certificate Signatures &amp; Public Keys:</strong> Protects server authentication against quantum forgery. The scanner inspects the presented leaf and intermediate certificates for post-quantum signature algorithms (such as <code>ML-DSA-44</code>, <code>ML-DSA-65</code>, <code>ML-DSA-87</code>, and <code>SLH-DSA</code>) alongside classical RSA, ECDSA, and Ed25519 algorithms.</li>
+  </ul>
+
+  <h2>Apex Domains vs. Subdomains</h2>
+  <p>Public top-domain lists generally enumerate apex domains (such as <code>example.com</code>) rather than full hostnames. Many popular websites serve HTTPS primarily on <code>www.example.com</code>. When a bare apex domain fails DNS, TCP, or TLS on port 443, the worker automatically probes <code>www.&lt;domain&gt;</code> and records the effective endpoint alongside the original domain. On-demand submissions preserve the exact subdomain provided.</p>
+
+  <h2>Accounting for Shared Certificates</h2>
+  <p>CDN and shared-hosting deployments frequently serve hundreds of domains using a single multi-SAN leaf certificate. To prevent shared backends from distorting adoption numbers, the overview reports both <strong>By Domain</strong> percentages and <strong>Deduplicated (Unique Leaf Certificate)</strong> percentages, plus a breakdown of the most widely shared certificates.</p>
+
+  <h2>Handling Unreachable &amp; Failing Domains</h2>
+  <p>Domains that fail DNS resolution (<code>NXDOMAIN</code>), refuse TCP port 443, time out, or fail the TLS handshake are categorized separately and subjected to progressive exponential backoff (1 day &rarr; 3 days &rarr; 7 days &rarr; 14 days &rarr; 30 days &rarr; 90 days; persistent <code>NXDOMAIN</code> jumps to 90 days after 3 consecutive failures). This prevents dead domains from consuming weekly crawl capacity while keeping reachability transparent in the statistics.</p>
+
+  <h2>Single-Worker Rate Limiting &amp; History Efficiency</h2>
+  <p>A single background worker scans strictly one domain at a time, prioritizing on-demand user submissions ahead of the weekly rescan cycle. Historical observations are change-tracked: repeated identical scans extend the existing observation interval rather than inserting duplicate rows, keeping long-term storage compact while preserving exact transition dates.</p>
+</article>
+{{end}}

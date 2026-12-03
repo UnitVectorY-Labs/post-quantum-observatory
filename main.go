@@ -2,28 +2,28 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"embed"
 	"fmt"
-	"html/template"
-	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/spf13/cobra"
+
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/db"
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/domain"
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/scanner"
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/toplist"
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/web"
+	"github.com/UnitVectorY-Labs/post-quantum-observatory/internal/worker"
 )
 
 // Version is set via ldflags at build time.
 var Version = "dev"
-
-//go:embed internal/web/static
-var staticFS embed.FS
 
 func init() {
 	if Version == "dev" || Version == "" {
@@ -33,194 +33,407 @@ func init() {
 	}
 }
 
-var helloTmpl = template.Must(template.New("hello").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Post Quantum Observatory — UnitVectorY-Labs</title>
-  <link rel="icon" type="image/svg+xml" href="/static/img/uvy-standalone-mark-light.svg" media="(prefers-color-scheme: light)">
-  <link rel="icon" type="image/svg+xml" href="/static/img/uvy-standalone-mark-dark.svg" media="(prefers-color-scheme: dark)">
-  <link rel="stylesheet" href="/static/css/uvy.css">
-  <script src="/static/js/uvy.js"></script>
-</head>
-<body>
-  <a class="skip" href="#main">Skip to content</a>
-  <header class="site-header">
-    <div class="header-inner">
-      <div class="header-identity">
-        <a class="brand" href="/">
-          <svg class="uvy-mark" width="28" height="28" viewBox="0 0 100 100" aria-hidden="true">
-            <polygon points="50,6 91,29 50,52 9,29" fill="#F25C05"/>
-            <polygon points="9,29 50,52 50,94 9,71" fill="light-dark(#111827,#e2e8f0)"/>
-            <polygon points="91,29 50,52 50,94 91,71" fill="light-dark(#4b5565,#94a3b8)"/>
-          </svg>
-          <span>Post Quantum Observatory</span>
-        </a>
-      </div>
-      <nav aria-label="Primary"></nav>
-      <button id="theme" class="icon-button" type="button" aria-label="Toggle color theme" hidden></button>
-    </div>
-  </header>
-  <main class="page" id="main">
-    <div class="uvy-page-header">
-      <h1>Post Quantum Observatory</h1>
-      <p class="uvy-lead">Surveying TLS post-quantum key exchange and signature algorithm adoption across the Internet.</p>
-    </div>
-    <section class="uvy-panel">
-      <div class="uvy-panel__header">
-        <h2>Deployment Status</h2>
-        <span class="uvy-status {{if .DBConnected}}uvy-status--ok{{else}}uvy-status--warn{{end}}">{{.DBStatus}}</span>
-      </div>
-      <dl class="uvy-kv">
-        <dt>Mode</dt><dd>web</dd>
-        <dt>Version</dt><dd>{{.Version}}</dd>
-        <dt>Database</dt><dd>{{.DBStatus}}</dd>
-      </dl>
-    </section>
-  </main>
-  <footer class="site-footer">
-    <div class="footer-inner">
-      <p>UnitVectorY-Labs <span class="footer-sep" aria-hidden="true">|</span> MIT License <span class="footer-sep" aria-hidden="true">|</span> <a href="https://github.com/UnitVectorY-Labs/post-quantum-observatory"><strong>post-quantum-observatory</strong></a> on GitHub</p>
-      <p class="version">Version {{.Version}}</p>
-    </div>
-  </footer>
-</body>
-</html>`))
+type dbFlags struct {
+	Host     string
+	Port     string
+	User     string
+	Password string
+	Name     string
+	SSLMode  string
+}
+
+func addDBFlags(cmd *cobra.Command, f *dbFlags) {
+	cmd.Flags().StringVar(&f.Host, "db-host", "", "PostgreSQL host (env: DB_HOST)")
+	cmd.Flags().StringVar(&f.Port, "db-port", "", "PostgreSQL port (env: DB_PORT)")
+	cmd.Flags().StringVar(&f.User, "db-user", "", "PostgreSQL user (env: DB_USER)")
+	cmd.Flags().StringVar(&f.Password, "db-password", "", "PostgreSQL password (env: DB_PASSWORD)")
+	cmd.Flags().StringVar(&f.Name, "db-name", "", "PostgreSQL database name (env: DB_NAME)")
+	cmd.Flags().StringVar(&f.SSLMode, "db-sslmode", "", "PostgreSQL SSL mode (env: DB_SSLMODE)")
+}
+
+func (f *dbFlags) toConfig() *db.Config {
+	return &db.Config{
+		Host:     firstNonEmpty(f.Host, os.Getenv("DB_HOST"), "localhost"),
+		Port:     firstNonEmpty(f.Port, os.Getenv("DB_PORT"), "5432"),
+		User:     firstNonEmpty(f.User, os.Getenv("DB_USER")),
+		Password: firstNonEmpty(f.Password, os.Getenv("DB_PASSWORD")),
+		DBName:   firstNonEmpty(f.Name, os.Getenv("DB_NAME")),
+		SSLMode:  firstNonEmpty(f.SSLMode, os.Getenv("DB_SSLMODE"), "disable"),
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return def
+}
+
+func newLogger(verbose bool) *slog.Logger {
+	level := slog.LevelInfo
+	if verbose || envBool("PQO_VERBOSE", false) {
+		level = slog.LevelDebug
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-
-	mode := strings.ToLower(strings.TrimSpace(os.Getenv("PQO_MODE")))
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "serve-web", "web":
-			mode = "web"
-		case "worker":
-			mode = "worker"
-		}
-	}
-	if mode == "" {
-		mode = "web"
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	switch mode {
-	case "worker":
-		runWorker(ctx, logger)
-	case "web":
-		if err := runWeb(ctx, logger); err != nil {
-			logger.Error("web server failed", "error", err)
-			os.Exit(1)
-		}
-	default:
-		logger.Error("unknown PQO_MODE", "mode", mode)
+	rootCmd := newRootCmd()
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func checkDB(ctx context.Context) (bool, string) {
-	host := os.Getenv("DB_HOST")
-	if host == "" {
-		return false, "not configured"
+func newRootCmd() *cobra.Command {
+	var verbose bool
+	var dbf dbFlags
+
+	root := &cobra.Command{
+		Use:     "post-quantum-observatory",
+		Short:   "Surveys TLS post-quantum key exchange and signature algorithm adoption",
+		Version: Version,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			mode := strings.ToLower(firstNonEmpty(os.Getenv("PQO_MODE"), "web"))
+			switch mode {
+			case "web", "serve-web":
+				return runWeb(cmd.Context(), dbf.toConfig(), web.Config{
+					ListenAddr:      firstNonEmpty(os.Getenv("LISTEN_ADDR"), ":8080"),
+					Version:         Version,
+					ShowVersion:     envBool("SHOW_VERSION", true),
+					SubmitRateLimit: envInt("PQO_SUBMIT_RATE_LIMIT", 10),
+					SubmitWindow:    envDuration("PQO_SUBMIT_RATE_WINDOW", time.Hour),
+					DomainCooldown:  envDuration("PQO_DOMAIN_COOLDOWN", 10*time.Minute),
+				}, newLogger(verbose))
+			case "worker":
+				wcfg := worker.Config{
+					ScanInterval:   envDuration("PQO_SCAN_INTERVAL", 1*time.Second),
+					IdleInterval:   envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
+					RescanInterval: time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
+					ScanTimeout:    envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
+				}
+				return runWorker(cmd.Context(), dbf.toConfig(), wcfg, newLogger(verbose))
+			case "migrate":
+				return runMigrateUp(dbf.toConfig(), newLogger(verbose))
+			default:
+				return fmt.Errorf("unknown PQO_MODE %q (expected web, worker, or migrate)", mode)
+			}
+		},
 	}
-	port := os.Getenv("DB_PORT")
-	if port == "" {
-		port = "5432"
+	root.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Enable debug logging (env: PQO_VERBOSE)")
+	addDBFlags(root, &dbf)
+
+	// serve-web
+	var webListen string
+	var webShowVersion bool
+	var webRateLimit int
+	var webRateWindow, webCooldown time.Duration
+	var webDB dbFlags
+	serveWebCmd := &cobra.Command{
+		Use:   "serve-web",
+		Short: "Run the HTMX web portal",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := web.Config{
+				ListenAddr:      firstNonEmpty(webListen, os.Getenv("LISTEN_ADDR"), ":8080"),
+				Version:         Version,
+				ShowVersion:     webShowVersion,
+				SubmitRateLimit: webRateLimit,
+				SubmitWindow:    webRateWindow,
+				DomainCooldown:  webCooldown,
+			}
+			if !cmd.Flags().Changed("show-version") {
+				cfg.ShowVersion = envBool("SHOW_VERSION", true)
+			}
+			if !cmd.Flags().Changed("submit-rate-limit") {
+				cfg.SubmitRateLimit = envInt("PQO_SUBMIT_RATE_LIMIT", 10)
+			}
+			if !cmd.Flags().Changed("submit-rate-window") {
+				cfg.SubmitWindow = envDuration("PQO_SUBMIT_RATE_WINDOW", time.Hour)
+			}
+			if !cmd.Flags().Changed("domain-cooldown") {
+				cfg.DomainCooldown = envDuration("PQO_DOMAIN_COOLDOWN", 10*time.Minute)
+			}
+			return runWeb(cmd.Context(), webDB.toConfig(), cfg, newLogger(verbose))
+		},
 	}
-	user := os.Getenv("DB_USER")
-	pass := os.Getenv("DB_PASSWORD")
-	name := os.Getenv("DB_NAME")
-	sslmode := os.Getenv("DB_SSLMODE")
-	if sslmode == "" {
-		sslmode = "disable"
+	addDBFlags(serveWebCmd, &webDB)
+	serveWebCmd.Flags().StringVar(&webListen, "listen", "", "HTTP listen address (env: LISTEN_ADDR, default :8080)")
+	serveWebCmd.Flags().BoolVar(&webShowVersion, "show-version", true, "Show version in footer (env: SHOW_VERSION)")
+	serveWebCmd.Flags().IntVar(&webRateLimit, "submit-rate-limit", 10, "Max submissions per IP per window (env: PQO_SUBMIT_RATE_LIMIT)")
+	serveWebCmd.Flags().DurationVar(&webRateWindow, "submit-rate-window", time.Hour, "Submission rate limit window (env: PQO_SUBMIT_RATE_WINDOW)")
+	serveWebCmd.Flags().DurationVar(&webCooldown, "domain-cooldown", 10*time.Minute, "Per-domain rescan cooldown (env: PQO_DOMAIN_COOLDOWN)")
+
+	// worker
+	var wScanInterval, wIdleInterval, wTimeout time.Duration
+	var wRescanDays int
+	var workerDB dbFlags
+	workerCmd := &cobra.Command{
+		Use:   "worker",
+		Short: "Run the single-threaded background TLS scanner worker",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := worker.Config{
+				ScanInterval:   wScanInterval,
+				IdleInterval:   wIdleInterval,
+				RescanInterval: time.Duration(wRescanDays) * 24 * time.Hour,
+				ScanTimeout:    wTimeout,
+			}
+			if !cmd.Flags().Changed("scan-interval") {
+				cfg.ScanInterval = envDuration("PQO_SCAN_INTERVAL", 1*time.Second)
+			}
+			if !cmd.Flags().Changed("idle-interval") {
+				cfg.IdleInterval = envDuration("PQO_IDLE_INTERVAL", 5*time.Second)
+			}
+			if !cmd.Flags().Changed("rescan-days") {
+				cfg.RescanInterval = time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour
+			}
+			if !cmd.Flags().Changed("scan-timeout") {
+				cfg.ScanTimeout = envDuration("PQO_SCAN_TIMEOUT", 10*time.Second)
+			}
+			return runWorker(cmd.Context(), workerDB.toConfig(), cfg, newLogger(verbose))
+		},
 	}
-	dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s connect_timeout=3",
-		host, port, user, pass, name, sslmode)
-	db, err := sql.Open("postgres", dsn)
+	addDBFlags(workerCmd, &workerDB)
+	workerCmd.Flags().DurationVar(&wScanInterval, "scan-interval", 1*time.Second, "Delay between background scans (env: PQO_SCAN_INTERVAL)")
+	workerCmd.Flags().DurationVar(&wIdleInterval, "idle-interval", 5*time.Second, "Sleep when no domains are due (env: PQO_IDLE_INTERVAL)")
+	workerCmd.Flags().IntVar(&wRescanDays, "rescan-days", 7, "Days between scheduled rescans (env: PQO_RESCAN_DAYS)")
+	workerCmd.Flags().DurationVar(&wTimeout, "scan-timeout", 10*time.Second, "Per-domain TLS scan timeout (env: PQO_SCAN_TIMEOUT)")
+
+	// migrate
+	migrateCmd := &cobra.Command{
+		Use:   "migrate",
+		Short: "Manage PostgreSQL schema migrations",
+	}
+	var migUpDB dbFlags
+	migrateUpCmd := &cobra.Command{
+		Use:   "up",
+		Short: "Apply all pending database migrations",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runMigrateUp(migUpDB.toConfig(), newLogger(verbose))
+		},
+	}
+	addDBFlags(migrateUpCmd, &migUpDB)
+
+	var migStatusDB dbFlags
+	migrateStatusCmd := &cobra.Command{
+		Use:   "status",
+		Short: "Print current database migration version",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			database, err := db.Open(migStatusDB.toConfig())
+			if err != nil {
+				return err
+			}
+			defer database.Close()
+			v, dirty, err := db.MigrationStatus(database.DB)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("version=%d expected=%d dirty=%v\n", v, db.ExpectedVersion, dirty)
+			return nil
+		},
+	}
+	addDBFlags(migrateStatusCmd, &migStatusDB)
+	migrateCmd.AddCommand(migrateUpCmd, migrateStatusCmd)
+
+	// ingest-toplist
+	var tlSource, tlFile, tlURL, tlCFToken string
+	var tlLimit int
+	var tlDB dbFlags
+	ingestCmd := &cobra.Command{
+		Use:   "ingest-toplist",
+		Short: "Import top domains into the survey database",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			logger := newLogger(verbose)
+			database, err := db.Open(tlDB.toConfig())
+			if err != nil {
+				return err
+			}
+			defer database.Close()
+			if err := db.CheckMigrationVersion(database.DB); err != nil {
+				return err
+			}
+
+			src := strings.ToLower(firstNonEmpty(tlSource, os.Getenv("PQO_TOPLIST_SOURCE"), "tranco"))
+			var entries []db.ToplistEntry
+			switch src {
+			case "tranco":
+				logger.Info("fetching top domains from Tranco", "limit", tlLimit)
+				entries, err = toplist.FetchTranco(cmd.Context(), nil, tlURL, tlLimit)
+			case "cloudflare":
+				tok := firstNonEmpty(tlCFToken, os.Getenv("CLOUDFLARE_API_TOKEN"))
+				logger.Info("fetching top domains from Cloudflare Radar", "limit", tlLimit)
+				entries, err = toplist.FetchCloudflare(cmd.Context(), nil, tlURL, tok, tlLimit)
+			case "file":
+				if tlFile == "" {
+					return fmt.Errorf("--file is required when --source=file")
+				}
+				logger.Info("reading top domains from file", "path", tlFile, "limit", tlLimit)
+				entries, err = toplist.ReadFile(tlFile, tlLimit)
+			default:
+				return fmt.Errorf("unknown toplist source %q (expected tranco, cloudflare, or file)", src)
+			}
+			if err != nil {
+				return err
+			}
+
+			repo := db.NewRepository(database)
+			total := 0
+			batchSize := 500
+			for i := 0; i < len(entries); i += batchSize {
+				end := min(i+batchSize, len(entries))
+				n, err := repo.BulkUpsertToplist(cmd.Context(), entries[i:end])
+				if err != nil {
+					return err
+				}
+				total += n
+				logger.Info("upserted toplist batch", "upserted", total, "of", len(entries))
+			}
+			logger.Info("ingest-toplist complete", "source", src, "domains", total)
+			return nil
+		},
+	}
+	addDBFlags(ingestCmd, &tlDB)
+	ingestCmd.Flags().StringVar(&tlSource, "source", "tranco", "Toplist source: tranco, cloudflare, or file (env: PQO_TOPLIST_SOURCE)")
+	ingestCmd.Flags().StringVar(&tlFile, "file", "", "Path to local domain list when --source=file")
+	ingestCmd.Flags().StringVar(&tlURL, "url", "", "Override download URL for toplist")
+	ingestCmd.Flags().StringVar(&tlCFToken, "cloudflare-token", "", "Cloudflare Radar API token (env: CLOUDFLARE_API_TOKEN)")
+	ingestCmd.Flags().IntVar(&tlLimit, "limit", 10000, "Maximum number of top domains to import")
+
+	// scan (single-domain CLI test tool, no DB required)
+	var scanTimeout time.Duration
+	var scanNoWW bool
+	scanCmd := &cobra.Command{
+		Use:   "scan <domain>",
+		Short: "Perform a one-off TLS post-quantum scan from the CLI",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			host, err := domain.NormalizeAndValidate(args[0])
+			if err != nil {
+				return err
+			}
+			sc := scanner.New(scanTimeout)
+			res := sc.Scan(cmd.Context(), host, !scanNoWW && host == domain.ApexDomain(host))
+			fmt.Printf("Host:            %s\n", res.RequestedHost)
+			fmt.Printf("Effective Host:  %s (www fallback: %v)\n", res.EffectiveHost, res.UsedWWFallback)
+			fmt.Printf("Status:          %s\n", res.Status)
+			if res.ErrorMessage != "" {
+				fmt.Printf("Error:           %s\n", res.ErrorMessage)
+				return nil
+			}
+			fmt.Printf("TLS Version:     %s\n", res.TLSVersion)
+			fmt.Printf("Cipher Suite:    %s\n", res.CipherSuite)
+			fmt.Printf("Key Exchange:    %s (%s)\n", res.KeyExchange, res.KexPQClass)
+			fmt.Printf("Leaf Signature:  %s (chain class: %s)\n", res.LeafSigAlg, res.ChainSigPQClass)
+			fmt.Printf("Leaf Public Key: %s\n", res.LeafKeyAlg)
+			fmt.Printf("Duration:        %dms\n", res.DurationMs)
+			return nil
+		},
+	}
+	scanCmd.Flags().DurationVar(&scanTimeout, "timeout", 10*time.Second, "TLS handshake timeout")
+	scanCmd.Flags().BoolVar(&scanNoWW, "no-www-fallback", false, "Disable www. fallback for apex domains")
+
+	root.AddCommand(serveWebCmd, workerCmd, migrateCmd, ingestCmd, scanCmd)
+	return root
+}
+
+func runMigrateUp(dbCfg *db.Config, logger *slog.Logger) error {
+	database, err := db.Open(dbCfg)
 	if err != nil {
-		return false, "error"
+		return err
 	}
-	defer db.Close()
-	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if err := db.PingContext(pingCtx); err != nil {
-		return false, "unreachable"
+	defer database.Close()
+	if err := db.MigrateUp(database.DB); err != nil {
+		return err
 	}
-	return true, "connected"
+	v, dirty, err := db.MigrationStatus(database.DB)
+	if err != nil {
+		return err
+	}
+	logger.Info("migrations applied", "version", v, "dirty", dirty)
+	return nil
 }
 
-func newMux() http.Handler {
-	mux := http.NewServeMux()
-	staticSub, _ := fs.Sub(staticFS, "internal/web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok\n"))
-	})
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		ok, status := checkDB(r.Context())
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = helloTmpl.Execute(w, map[string]any{
-			"Version":     Version,
-			"DBConnected": ok,
-			"DBStatus":    status,
-		})
-	})
-	return mux
-}
+func runWeb(parentCtx context.Context, dbCfg *db.Config, webCfg web.Config, logger *slog.Logger) error {
+	database, err := db.Open(dbCfg)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
+	}
+	defer database.Close()
 
-func runWeb(ctx context.Context, logger *slog.Logger) error {
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = ":8080"
+	if err := db.CheckMigrationVersion(database.DB); err != nil {
+		return fmt.Errorf("migration check: %w", err)
 	}
-	srv := &http.Server{
-		Addr:         addr,
-		Handler:      newMux(),
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 60 * time.Second,
-		IdleTimeout:  120 * time.Second,
+
+	repo := db.NewRepository(database)
+	srv, err := web.NewServer(repo, webCfg, logger)
+	if err != nil {
+		return fmt.Errorf("create web server: %w", err)
 	}
+
+	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("starting web server", "addr", addr, "version", Version)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errCh <- err
-		}
-		close(errCh)
+		errCh <- srv.Start()
 	}()
 
 	select {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		logger.Info("shutting down web server")
-		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		logger.Info("shutting down web portal")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutCtx)
 	}
 }
 
-func runWorker(ctx context.Context, logger *slog.Logger) {
-	logger.Info("starting background worker (phase 1 placeholder)", "version", Version)
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		ok, status := checkDB(ctx)
-		logger.Info("worker heartbeat", "db_connected", ok, "db_status", status)
-		select {
-		case <-ctx.Done():
-			logger.Info("shutting down worker")
-			return
-		case <-ticker.C:
-		}
+func runWorker(parentCtx context.Context, dbCfg *db.Config, wCfg worker.Config, logger *slog.Logger) error {
+	database, err := db.Open(dbCfg)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
 	}
+	defer database.Close()
+
+	if err := db.CheckMigrationVersion(database.DB); err != nil {
+		return fmt.Errorf("migration check: %w", err)
+	}
+
+	repo := db.NewRepository(database)
+	sc := scanner.New(wCfg.ScanTimeout)
+	w := worker.New(repo, sc, wCfg, logger)
+
+	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return w.Run(ctx)
 }

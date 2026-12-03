@@ -1,0 +1,285 @@
+{{define "content"}}
+<div class="uvy-page-header">
+  <h1>Post Quantum TLS Survey</h1>
+  <p class="uvy-lead">Tracking post-quantum key exchange and certificate signature algorithm adoption across popular domains on the Internet.</p>
+</div>
+
+<div class="uvy-stack">
+  {{with .Stats}}
+  <dl class="uvy-stats">
+    <div>
+      <dt>Top Domains Tracked</dt>
+      <dd>{{.Toplist.TotalDomains}}</dd>
+      <dd class="pqo-sub">{{.Toplist.ScannedDomains}} scanned · {{.Toplist.ReachableDomains}} reachable</dd>
+    </div>
+    <div>
+      <dt>PQ Key Exchange (By Domain)</dt>
+      <dd>{{pct .Toplist.PQKexPct}}</dd>
+      <dd class="pqo-sub">{{.Toplist.PQKexDomains}} of {{.Toplist.ReachableDomains}} reachable</dd>
+    </div>
+    <div>
+      <dt>PQ Key Exchange (Unique Cert)</dt>
+      <dd>{{pct .Toplist.UniqueCertPQKexPct}}</dd>
+      <dd class="pqo-sub">{{.Toplist.UniqueCertsPQKex}} of {{.Toplist.UniqueLeafCerts}} unique certs</dd>
+    </div>
+    <div>
+      <dt>PQ Certificate Signatures</dt>
+      <dd>{{pct .Toplist.PQSigPct}}</dd>
+      <dd class="pqo-sub">{{.Toplist.PQSigDomains}} of {{.Toplist.ReachableDomains}} reachable</dd>
+    </div>
+  </dl>
+
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Inspect a Domain</h2>
+      <a class="uvy-button uvy-button--quiet uvy-button--small" href="/inspect">Full inspection page</a>
+    </div>
+    <form class="pqo-form-inline" action="/inspect" method="post" hx-post="/inspect" hx-target="#quick-inspect-result" hx-swap="innerHTML">
+      <div class="uvy-field">
+        <label for="quick-domain">Domain or URL</label>
+        <input id="quick-domain" name="domain" type="text" class="uvy-input--mono" placeholder="example.com or https://www.example.com" required>
+      </div>
+      <label class="uvy-check">
+        <input type="checkbox" name="public_consent">
+        <span>List publicly in browse directory</span>
+      </label>
+      <button class="uvy-button uvy-button--primary" type="submit">Inspect TLS</button>
+    </form>
+    <p class="uvy-hint">Submitted domains are scanned by the background worker, stored in the database, and counted in the separate community submissions aggregate below. They only appear in the public browse list if you opt in.</p>
+    <div id="quick-inspect-result"></div>
+  </section>
+
+  <div class="pqo-grid-2">
+    <section class="uvy-panel">
+      <div class="uvy-panel__header">
+        <h2>Handshake Key Exchange</h2>
+        <span class="uvy-count">Top domains</span>
+      </div>
+      {{if .KeyExchanges}}
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Handshake key exchange breakdown">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Algorithm</th>
+              <th>Class</th>
+              <th class="num">Domains</th>
+              <th class="num">Unique Certs</th>
+              <th class="pqo-bar-cell">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .KeyExchanges}}
+            <tr>
+              <td class="pqo-mono">{{.Label}}</td>
+              <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
+              <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
+              <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-bar-track">
+                  <div class="pqo-bar-fill {{if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "hybrid_pq"}}pqo-bar-fill--hybrid{{else if eq .PQClass "legacy"}}pqo-bar-fill--danger{{end}}" style="width: {{barWidth .Percent}}"></div>
+                </div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="uvy-empty"><p>No reachable domains scanned yet. The background worker is crawling the domain list.</p></div>
+      {{end}}
+    </section>
+
+    <section class="uvy-panel">
+      <div class="uvy-panel__header">
+        <h2>Leaf Certificate Signatures</h2>
+        <span class="uvy-count">Top domains</span>
+      </div>
+      {{if .LeafSignatures}}
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Leaf certificate signature breakdown">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Signature Algorithm</th>
+              <th class="num">Domains</th>
+              <th class="num">Unique Certs</th>
+              <th class="pqo-bar-cell">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .LeafSignatures}}
+            <tr>
+              <td class="pqo-mono">{{.Label}}</td>
+              <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
+              <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-bar-track">
+                  <div class="pqo-bar-fill {{if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "partial_pq"}}pqo-bar-fill--hybrid{{end}}" style="width: {{barWidth .Percent}}"></div>
+                </div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="uvy-empty"><p>Waiting for scan results.</p></div>
+      {{end}}
+    </section>
+  </div>
+
+  <div class="pqo-grid-2">
+    <section class="uvy-panel">
+      <div class="uvy-panel__header">
+        <h2>Leaf Public Keys</h2>
+      </div>
+      {{if .LeafPublicKeys}}
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Leaf public key breakdown">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Public Key</th>
+              <th class="num">Domains</th>
+              <th class="num">Share</th>
+              <th class="pqo-bar-cell">Distribution</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .LeafPublicKeys}}
+            <tr>
+              <td class="pqo-mono">{{.Label}}</td>
+              <td class="num">{{.Count}}</td>
+              <td class="num">{{pct .Percent}}</td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-bar-track"><div class="pqo-bar-fill" style="width: {{barWidth .Percent}}"></div></div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="uvy-empty"><p>Waiting for scan results.</p></div>
+      {{end}}
+    </section>
+
+    <section class="uvy-panel">
+      <div class="uvy-panel__header">
+        <h2>TLS Versions &amp; Reachability</h2>
+      </div>
+      {{if .TLSVersions}}
+      <div class="table-wrap" role="region" tabindex="0" aria-label="TLS version breakdown">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Protocol</th>
+              <th class="num">Domains</th>
+              <th class="num">Share</th>
+              <th class="pqo-bar-cell">Distribution</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .TLSVersions}}
+            <tr>
+              <td class="pqo-mono">{{.Label}}</td>
+              <td class="num">{{.Count}}</td>
+              <td class="num">{{pct .Percent}}</td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-bar-track"><div class="pqo-bar-fill" style="width: {{barWidth .Percent}}"></div></div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{end}}
+      {{if .ErrorBreakdown}}
+      <h3 style="margin-top: var(--uvy-space-4);">Unreachable / Error Breakdown ({{.Toplist.UnreachableDomains}})</h3>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Error breakdown">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th class="num">Domains</th>
+              <th class="num">Share of Errors</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .ErrorBreakdown}}
+            <tr>
+              <td><span class="uvy-status uvy-status--danger">{{statusLabel .Label}}</span></td>
+              <td class="num">{{.Count}}</td>
+              <td class="num">{{pct .Percent}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{end}}
+    </section>
+  </div>
+
+  {{if .TopSharedCerts}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Shared Certificate Concentration</h2>
+      <span class="uvy-count">{{.Toplist.UniqueLeafCerts}} unique leaf certs across {{.Toplist.ReachableDomains}} domains</span>
+    </div>
+    <p class="uvy-hint">Large multi-SAN certificates shared across hosting providers and CDNs can skew domain-level counts. The table below highlights the most widely shared leaf certificates observed in the top-domain survey.</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Top shared certificates">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Subject CN</th>
+            <th>Issuer Org</th>
+            <th>Key / Signature</th>
+            <th class="num">SANs</th>
+            <th class="num">Surveyed Domains</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .TopSharedCerts}}
+          <tr>
+            <td class="pqo-mono">{{if .SubjectCN}}{{.SubjectCN}}{{else}}&lt;none&gt;{{end}}</td>
+            <td>{{if .IssuerOrg}}{{.IssuerOrg}}{{else}}—{{end}}</td>
+            <td class="pqo-mono">{{.PublicKeyAlg}} · {{.SignatureAlg}}</td>
+            <td class="num">{{.SANCount}}</td>
+            <td class="num">{{.DomainCount}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Community Submissions (Separate Aggregate)</h2>
+      <span class="uvy-count">Excluded from top-domain survey totals</span>
+    </div>
+    <dl class="uvy-stats">
+      <div>
+        <dt>Submitted Domains</dt>
+        <dd>{{.Submissions.TotalDomains}}</dd>
+        <dd class="pqo-sub">{{.Submissions.ReachableDomains}} reachable · {{.Submissions.UnreachableDomains}} unreachable</dd>
+      </div>
+      <div>
+        <dt>PQ Key Exchange</dt>
+        <dd>{{pct .Submissions.PQKexPct}}</dd>
+        <dd class="pqo-sub">{{.Submissions.PQKexDomains}} domains</dd>
+      </div>
+      <div>
+        <dt>PQ Signatures</dt>
+        <dd>{{pct .Submissions.PQSigPct}}</dd>
+        <dd class="pqo-sub">{{.Submissions.PQSigDomains}} domains</dd>
+      </div>
+      <div>
+        <dt>Survey Status</dt>
+        <dd>{{.QueuePending}} queued</dd>
+        <dd class="pqo-sub">Last scan: {{fmtNullTime .LastScanTime}}</dd>
+      </div>
+    </dl>
+  </section>
+  {{end}}
+</div>
+{{end}}

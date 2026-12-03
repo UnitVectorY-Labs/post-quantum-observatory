@@ -1,0 +1,58 @@
+{{define "base"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}}</title>
+  <link rel="icon" type="image/svg+xml" href="{{assetURL "/static/img/uvy-standalone-mark-light.svg"}}" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/svg+xml" href="{{assetURL "/static/img/uvy-standalone-mark-dark.svg"}}" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="{{assetURL "/static/css/uvy.css"}}">
+  <link rel="stylesheet" href="{{assetURL "/static/css/style.css"}}">
+  <script src="{{assetURL "/static/js/uvy.js"}}"></script>
+  <script src="{{assetURL "/static/js/htmx.min.js"}}" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <!-- Tabler Icons (MIT License) https://tabler.io/icons -->
+      <svg aria-hidden="true" hidden>
+        <symbol id="tabler-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z"/></symbol>
+        <symbol id="tabler-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/><path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7"/></symbol>
+        <symbol id="tabler-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></symbol>
+        <symbol id="tabler-shield-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06"/><path d="M15 19l2 2l4 -4"/></symbol>
+        <symbol id="tabler-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></symbol>
+        <symbol id="tabler-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0z"/><path d="M15 9h.01"/></symbol>
+      </svg>
+      <div class="header-identity">
+        <a class="brand" href="/">
+          <svg class="uvy-mark" width="28" height="28" viewBox="0 0 100 100" aria-hidden="true">
+            <polygon points="50,6 91,29 50,52 9,29" fill="#F25C05"/>
+            <polygon points="9,29 50,52 50,94 9,71" fill="light-dark(#111827,#e2e8f0)"/>
+            <polygon points="91,29 50,52 50,94 91,71" fill="light-dark(#4b5565,#94a3b8)"/>
+          </svg>
+          <span>Post Quantum Observatory</span>
+        </a>
+      </div>
+      <nav aria-label="Primary">
+        <a href="/"{{if eq .ActiveNav "home"}} aria-current="page"{{end}}>Overview</a>
+        <a href="/domains"{{if eq .ActiveNav "domains"}} aria-current="page"{{end}}>Browse</a>
+        <a href="/inspect"{{if eq .ActiveNav "inspect"}} aria-current="page"{{end}}>Inspect</a>
+        <a href="/about"{{if eq .ActiveNav "about"}} aria-current="page"{{end}}>Methodology</a>
+      </nav>
+      <button id="theme" class="icon-button" type="button" aria-label="Toggle color theme" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#tabler-moon"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="page" id="main">
+    {{template "content" .}}
+  </main>
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p>UnitVectorY-Labs <span class="footer-sep" aria-hidden="true">|</span> MIT License <span class="footer-sep" aria-hidden="true">|</span> <a href="https://github.com/UnitVectorY-Labs/post-quantum-observatory"><strong>post-quantum-observatory</strong></a> on GitHub</p>
+      {{if .ShowVersion}}<p class="version">Version {{.Version}}</p>{{end}}
+    </div>
+  </footer>
+</body>
+</html>{{end}}

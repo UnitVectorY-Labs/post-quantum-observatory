@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="uvy-page-header">
+  <h1>Inspect a Domain</h1>
+  <p class="uvy-lead">Queue a live TLS handshake inspection to evaluate post-quantum key exchange and certificate signature algorithms.</p>
+</div>
+
+<div class="uvy-stack">
+  <section class="uvy-panel">
+    <form method="post" action="/inspect" hx-post="/inspect" hx-target="#inspect-result" hx-swap="innerHTML" class="uvy-stack">
+      <div class="uvy-field">
+        <label for="domain-input">Domain or URL</label>
+        <input id="domain-input" name="domain" type="text" class="uvy-input--mono" value="{{.InitialHost}}" placeholder="e.g. cloudflare.com or https://www.example.com" required>
+        <p class="uvy-hint">Full hostnames including subdomains are preserved. Bare apex domains fall back to <code>www.</code> if the apex does not answer HTTPS.</p>
+      </div>
+      <label class="uvy-check">
+        <input type="checkbox" name="public_consent">
+        <span>Include this domain in the public browse directory</span>
+      </label>
+      <div class="uvy-alert">
+        <p><strong>Data disclosure:</strong> All submitted domains are scanned by the background worker, stored in the database with their TLS algorithm history, and included in the separate community submissions aggregate statistics. Unless you check the box above, submitted domains are excluded from the public browse list.</p>
+      </div>
+      <div class="uvy-actions">
+        <button class="uvy-button uvy-button--primary" type="submit">Queue Inspection</button>
+        {{if gt .RateLimit 0}}
+        <span class="uvy-count">Rate limit: {{.RateLimit}} submissions per {{.RateWindow}}</span>
+        {{end}}
+      </div>
+    </form>
+  </section>
+
+  <div id="inspect-result">
+    {{if .ScanPayload}}
+      {{template "scan_status" .ScanPayload}}
+    {{end}}
+  </div>
+</div>
+{{end}}
