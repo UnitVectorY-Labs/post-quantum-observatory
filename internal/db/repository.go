@@ -150,13 +150,27 @@ type SharedCertSummary struct {
 	DomainCount  int
 }
 
+// CNSACriterionRow holds domain and unique-certificate counts for one
+// requirement of the NSA CNSA 2.0 TLS 1.3 profile (or all requirements combined).
+type CNSACriterionRow struct {
+	Key         string
+	Requirement string
+	Allowed     string
+	DomainCount int
+	UniqueCerts int
+	DomainPct   float64
+	CertPct     float64
+}
+
 // DashboardStats holds all aggregations rendered on the home dashboard.
 type DashboardStats struct {
 	Toplist            ScopeSummary
 	Submissions        ScopeSummary
 	PQAlgorithmSupport []AlgorithmSupportRow
 	PQCombinations     []KexCombinationRow
+	CNSAReadiness      []CNSACriterionRow
 	KeyExchanges       []BreakdownRow
+	CipherSuites       []BreakdownRow
 	LeafSignatures     []BreakdownRow
 	LeafPublicKeys     []BreakdownRow
 	TLSVersions        []BreakdownRow
@@ -1113,6 +1127,12 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 		return nil, err
 	}
 
+	// NSA CNSA 2.0 TLS 1.3 readiness breakdown across reachable toplist domains
+	stats.CNSAReadiness, err = r.queryCNSAReadiness(ctx, stats.Toplist.ReachableDomains, stats.Toplist.UniqueLeafCerts)
+	if err != nil {
+		return nil, err
+	}
+
 	// Default negotiated key exchange breakdown (baseline handshake)
 	stats.KeyExchanges, err = r.queryBreakdown(ctx, `
 		SELECT p.key_exchange, p.kex_pq_class, COUNT(*), COUNT(DISTINCT d.current_leaf_cert_hash)
@@ -1121,6 +1141,23 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
 		GROUP BY p.key_exchange, p.kex_pq_class
 		ORDER BY COUNT(*) DESC
+	`, stats.Toplist.ReachableDomains, stats.Toplist.UniqueLeafCerts)
+	if err != nil {
+		return nil, err
+	}
+
+	// Negotiated cipher suite breakdown (baseline handshake)
+	stats.CipherSuites, err = r.queryBreakdown(ctx, `
+		SELECT p.cipher_suite,
+		       CASE WHEN p.tls_version = 'TLS 1.3' AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384' THEN 'cnsa2' ELSE '' END,
+		       COUNT(*),
+		       COUNT(DISTINCT d.current_leaf_cert_hash)
+		FROM domains d
+		JOIN tls_profiles p ON p.id = d.current_profile_id
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok' AND p.cipher_suite != ''
+		GROUP BY p.cipher_suite, CASE WHEN p.tls_version = 'TLS 1.3' AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384' THEN 'cnsa2' ELSE '' END
+		ORDER BY COUNT(*) DESC
+		LIMIT 10
 	`, stats.Toplist.ReachableDomains, stats.Toplist.UniqueLeafCerts)
 	if err != nil {
 		return nil, err
@@ -1307,6 +1344,90 @@ func (r *Repository) queryPQCombinations(ctx context.Context, totalProbed int) (
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+type cnsaCounts struct {
+	TLS13Domains    int
+	TLS13Certs      int
+	CipherDomains   int
+	CipherCerts     int
+	KexDomains      int
+	KexCerts        int
+	SigDomains      int
+	SigCerts        int
+	AllDomains      int
+	AllCerts        int
+}
+
+func buildCNSAReadinessRows(c cnsaCounts, totalDomains, totalCerts int) []CNSACriterionRow {
+	makeRow := func(key, req, allowed string, doms, certs int) CNSACriterionRow {
+		row := CNSACriterionRow{
+			Key:         key,
+			Requirement: req,
+			Allowed:     allowed,
+			DomainCount: doms,
+			UniqueCerts: certs,
+		}
+		if totalDomains > 0 {
+			row.DomainPct = float64(doms) * 100.0 / float64(totalDomains)
+		}
+		if totalCerts > 0 {
+			row.CertPct = float64(certs) * 100.0 / float64(totalCerts)
+		}
+		return row
+	}
+	return []CNSACriterionRow{
+		makeRow("tls13", "Protocol Version", "TLS 1.3", c.TLS13Domains, c.TLS13Certs),
+		makeRow("cipher", "Negotiated Cipher Suite", "TLS_AES_256_GCM_SHA384", c.CipherDomains, c.CipherCerts),
+		makeRow("kex", "Key Exchange (KEM)", "ML-KEM-1024", c.KexDomains, c.KexCerts),
+		makeRow("sig", "Leaf Certificate Signature & Key", "ML-DSA-87", c.SigDomains, c.SigCerts),
+		makeRow("all", "All CNSA 2.0 Criteria Observed", "TLS 1.3 + AES-256-GCM + ML-KEM-1024 + ML-DSA-87", c.AllDomains, c.AllCerts),
+	}
+}
+
+func (r *Repository) queryCNSAReadiness(ctx context.Context, totalDomains, totalCerts int) ([]CNSACriterionRow, error) {
+	if totalDomains <= 0 {
+		return nil, nil
+	}
+	var c cnsaCounts
+	err := r.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE p.tls_version = 'TLS 1.3'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE p.tls_version = 'TLS 1.3'),
+			COUNT(*) FILTER (WHERE p.tls_version = 'TLS 1.3' AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE p.tls_version = 'TLS 1.3' AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384'),
+			COUNT(*) FILTER (WHERE 'ML-KEM-1024' = ANY(d.supported_pq_kex)),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE 'ML-KEM-1024' = ANY(d.supported_pq_kex)),
+			COUNT(*) FILTER (WHERE p.leaf_sig_alg = 'ML-DSA-87' AND p.leaf_key_alg = 'ML-DSA-87'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE p.leaf_sig_alg = 'ML-DSA-87' AND p.leaf_key_alg = 'ML-DSA-87'),
+			COUNT(*) FILTER (
+				WHERE p.tls_version = 'TLS 1.3'
+				  AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384'
+				  AND 'ML-KEM-1024' = ANY(d.supported_pq_kex)
+				  AND p.leaf_sig_alg = 'ML-DSA-87'
+				  AND p.leaf_key_alg = 'ML-DSA-87'
+			),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (
+				WHERE p.tls_version = 'TLS 1.3'
+				  AND p.cipher_suite = 'TLS_AES_256_GCM_SHA384'
+				  AND 'ML-KEM-1024' = ANY(d.supported_pq_kex)
+				  AND p.leaf_sig_alg = 'ML-DSA-87'
+				  AND p.leaf_key_alg = 'ML-DSA-87'
+			)
+		FROM domains d
+		JOIN tls_profiles p ON p.id = d.current_profile_id
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
+	`).Scan(
+		&c.TLS13Domains, &c.TLS13Certs,
+		&c.CipherDomains, &c.CipherCerts,
+		&c.KexDomains, &c.KexCerts,
+		&c.SigDomains, &c.SigCerts,
+		&c.AllDomains, &c.AllCerts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return buildCNSAReadinessRows(c, totalDomains, totalCerts), nil
 }
 
 func (r *Repository) queryScopeSummary(ctx context.Context, whereClause string) (ScopeSummary, error) {

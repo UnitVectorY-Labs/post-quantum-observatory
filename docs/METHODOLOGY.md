@@ -25,6 +25,32 @@ Post Quantum Observatory therefore uses a two-stage, rate-paced approach:
 
 The scanner inspects every certificate in the peer-presented chain and classifies both the signature algorithm and public key algorithm, supporting classical algorithms (`RSA`, `RSA-PSS`, `ECDSA`, `Ed25519`) as well as NIST post-quantum algorithms (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, and `SLH-DSA` via OID detection).
 
+## NSA CNSA 2.0 Readiness
+
+The U.S. National Security Agency's **Commercial National Security Algorithm Suite 2.0 (CNSA 2.0)** specifies post-quantum algorithms to replace classical RSA, Diffie-Hellman, and elliptic curve cryptography (ECC) for National Security Systems. Official references:
+
+- [NSA CNSA 2.0 and Quantum Computing FAQ (PDF)](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF)
+- [IETF Commercial National Security Algorithm (CNSA) Suite 2.0 Profile for TLS 1.3 (`draft-becker-cnsa2-tls-profile`)](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/)
+
+| Component | CNSA 2.0 Requirement | Standard |
+| :--- | :--- | :--- |
+| Protocol Version | `TLS 1.3` only | RFC 8446 |
+| Symmetric Cipher Suite | `TLS_AES_256_GCM_SHA384` only | RFC 8446 |
+| Key Exchange (KEM) | `ML-KEM-1024` | NIST FIPS 203 |
+| Digital Signatures & Certificates | `ML-DSA-87` | NIST FIPS 204 |
+
+### Presence vs. Absence and Crawl Measurement Scope
+
+Strict CNSA 2.0 compliance requires both the **presence** of the approved algorithms above and the **absence** (rejection) of non-CNSA protocol versions, cipher suites, key exchanges, and signatures. Because public websites must remain accessible to mainstream browsers, enforcing strict exclusivity is rare on the public Internet.
+
+Using existing crawl data, the dashboard reports **observed CNSA 2.0 readiness** across reachable top-list domains (both domain-level and unique-leaf-certificate deduplicated):
+
+1. **Protocol Version**: Baseline handshake negotiated `TLS 1.3`.
+2. **Negotiated Cipher Suite**: Baseline handshake negotiated `TLS_AES_256_GCM_SHA384` over `TLS 1.3`. Note that Go's `crypto/tls` TLS 1.3 ClientHello offers `TLS_AES_128_GCM_SHA256` ahead of `TLS_AES_256_GCM_SHA384` on AES-NI hardware (and does not expose TLS 1.3 cipher ordering in `tls.Config`), so servers that select `TLS_AES_256_GCM_SHA384` are actively preferring or requiring it, whereas servers honoring client order negotiate `TLS_AES_128_GCM_SHA256` and are not counted as negotiating the CNSA 2.0 cipher suite.
+3. **Key Exchange (KEM)**: `ML-KEM-1024` observed as supported (via baseline handshake or per-algorithm probe).
+4. **Leaf Certificate Signature & Key**: Presented leaf certificate uses `ML-DSA-87` for both signature algorithm and public key.
+5. **All CNSA 2.0 Criteria Observed**: All four criteria satisfied simultaneously. The crawler does not probe to confirm rejection of legacy TLS 1.2 or classical fallback options.
+
 ## Apex vs. Subdomain Handling
 
 Top-domain lists typically enumerate apex domains (`example.com`). When a bare apex domain fails DNS, TCP, or TLS on port 443, the scanner automatically falls back to `www.<domain>` and records the effective endpoint. User-submitted subdomains are always scanned verbatim.

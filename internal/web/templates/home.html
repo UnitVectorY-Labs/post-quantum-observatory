@@ -139,6 +139,44 @@
   </section>
   {{end}}
 
+  {{if .CNSAReadiness}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>NSA CNSA 2.0 Readiness</h2>
+      <a class="uvy-button uvy-button--quiet uvy-button--small" href="/about#cnsa-2-0">About CNSA 2.0</a>
+    </div>
+    <p class="uvy-hint">Share of surveyed domains observed meeting each requirement of the NSA's Commercial National Security Algorithm Suite 2.0 (CNSA 2.0) profile for TLS 1.3. Strict CNSA 2.0 compliance also requires rejecting non-CNSA fallback algorithms; this table measures observed support and default negotiation.</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="NSA CNSA 2.0 readiness breakdown">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Requirement</th>
+            <th>CNSA 2.0 Algorithm</th>
+            <th class="num">Domains</th>
+            <th class="num">Unique Certs</th>
+            <th class="pqo-bar-cell">Adoption</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .CNSAReadiness}}
+          <tr>
+            <td>{{if eq .Key "all"}}<strong>{{.Requirement}}</strong>{{else}}{{.Requirement}}{{end}}</td>
+            <td class="pqo-mono">{{.Allowed}}</td>
+            <td class="num">{{.DomainCount}} <span class="pqo-sub">{{pct .DomainPct}}</span></td>
+            <td class="num">{{.UniqueCerts}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+            <td class="pqo-bar-cell">
+              <div class="pqo-bar-track">
+                <div class="pqo-bar-fill {{if eq .Key "all"}}pqo-bar-fill--pq{{else if or (eq .Key "kex") (eq .Key "sig")}}pqo-bar-fill--pq{{else}}pqo-bar-fill--hybrid{{end}}" style="width: {{barWidth .DomainPct}}"></div>
+              </div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
   <div class="pqo-grid-2">
     <section class="uvy-panel">
       <div class="uvy-panel__header">
@@ -285,6 +323,45 @@
       {{end}}
     </section>
   </div>
+
+  {{if .CipherSuites}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Negotiated Cipher Suites</h2>
+      <span class="uvy-count">Default handshake</span>
+    </div>
+    <p class="uvy-hint">Symmetric cipher suites negotiated by default across surveyed domains. Under NSA CNSA 2.0 for TLS 1.3, only <code>TLS_AES_256_GCM_SHA384</code> is permitted.</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Negotiated cipher suites breakdown">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Cipher Suite</th>
+            <th class="num">Domains</th>
+            <th class="num">Unique Certs</th>
+            <th class="pqo-bar-cell">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .CipherSuites}}
+          <tr>
+            <td class="pqo-mono">
+              {{.Label}}
+              {{if eq .PQClass "cnsa2"}}<span class="uvy-status uvy-status--ok">CNSA 2.0</span>{{end}}
+            </td>
+            <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
+            <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+            <td class="pqo-bar-cell">
+              <div class="pqo-bar-track">
+                <div class="pqo-bar-fill {{if eq .PQClass "cnsa2"}}pqo-bar-fill--pq{{end}}" style="width: {{barWidth .Percent}}"></div>
+              </div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
 
   {{if .TopSharedCerts}}
   <section class="uvy-panel">
