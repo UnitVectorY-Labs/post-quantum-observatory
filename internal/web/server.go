@@ -27,18 +27,20 @@ type Config struct {
 	SubmitRateLimit int
 	SubmitWindow    time.Duration
 	DomainCooldown  time.Duration
+	StatsCacheTTL   time.Duration
 }
 
 // Server hosts the HTMX web portal.
 type Server struct {
-	repo      *db.Repository
-	cfg       Config
-	logger    *slog.Logger
-	assets    *assetManifest
-	limiter   *RateLimiter
-	templates map[string]*template.Template
-	partials  *template.Template
-	httpSrv   *http.Server
+	repo       *db.Repository
+	cfg        Config
+	logger     *slog.Logger
+	assets     *assetManifest
+	limiter    *RateLimiter
+	statsCache *statsCache
+	templates  map[string]*template.Template
+	partials   *template.Template
+	httpSrv    *http.Server
 }
 
 // NewServer constructs a Server with embedded templates and static assets.
@@ -246,13 +248,14 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 	}
 
 	s := &Server{
-		repo:      repo,
-		cfg:       cfg,
-		logger:    logger,
-		assets:    assets,
-		limiter:   NewRateLimiter(cfg.SubmitRateLimit, cfg.SubmitWindow),
-		templates: pageTemplates,
-		partials:  partials,
+		repo:       repo,
+		cfg:        cfg,
+		logger:     logger,
+		assets:     assets,
+		limiter:    NewRateLimiter(cfg.SubmitRateLimit, cfg.SubmitWindow),
+		statsCache: newStatsCache(cfg.StatsCacheTTL, repo.GetDashboardStats),
+		templates:  pageTemplates,
+		partials:   partials,
 	}
 
 	s.httpSrv = &http.Server{
@@ -330,7 +333,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	stats, err := s.repo.GetDashboardStats(r.Context())
+	stats, err := s.statsCache.Get(r.Context())
 	if err != nil {
 		s.logger.Error("load dashboard stats failed", "error", err)
 		http.Error(w, "failed to load statistics", http.StatusInternalServerError)

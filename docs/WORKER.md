@@ -33,6 +33,7 @@ Runs a strictly single-threaded background worker that performs **one TLS connec
 | `--scan-timeout` | `PQO_SCAN_TIMEOUT` | `10s` | Per-connection DNS/TCP/TLS timeout |
 | `--probe-spacing` | `PQO_PROBE_SPACING` | `10m` | Minimum spacing between staggered PQ algorithm probes to the same domain |
 | `--ondemand-probe-delay` | `PQO_ONDEMAND_PROBE_DELAY` | `500ms` | Delay between sequential PQ probes during on-demand `/inspect` scans |
+| `--stats-refresh-interval` | `PQO_STATS_REFRESH_INTERVAL` | `15m` | Minimum interval between `daily_stats` snapshot refreshes |
 | `--max-toplist-rank` | `PQO_MAX_TOPLIST_RANK` | `0` | Maximum top-list rank to crawl (`0` = unlimited; useful for capping non-production environments) |
 | `--verbose` | `PQO_VERBOSE` | `false` | Enable debug logging |
 | `--db-*` | `DB_*` | | PostgreSQL connection settings |

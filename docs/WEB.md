@@ -34,6 +34,7 @@ Starts the HTTP web portal built with Go `html/template` and HTMX. The portal se
 | `--submit-rate-limit` | `PQO_SUBMIT_RATE_LIMIT` | `10` | Maximum on-demand submissions per client IP per window (`0` disables) |
 | `--submit-rate-window` | `PQO_SUBMIT_RATE_WINDOW` | `1h` | Sliding window for submission rate limiting |
 | `--domain-cooldown` | `PQO_DOMAIN_COOLDOWN` | `10m` | Minimum interval before the same domain can be re-queued |
+| `--stats-cache-ttl` | `PQO_STATS_CACHE_TTL` | `2m` | In-memory cache TTL for home dashboard statistics (`0` disables caching) |
 | `--db-host` | `DB_HOST` | `localhost` | PostgreSQL host |
 | `--db-port` | `DB_PORT` | `5432` | PostgreSQL port |
 | `--db-user` | `DB_USER` | | PostgreSQL user |

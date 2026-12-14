@@ -12,24 +12,26 @@ import (
 
 // Config controls the single-worker background loop.
 type Config struct {
-	ScanInterval       time.Duration
-	IdleInterval       time.Duration
-	RescanInterval     time.Duration
-	ScanTimeout        time.Duration
-	ProbeSpacing       time.Duration
-	OnDemandProbeDelay time.Duration
-	MaxToplistRank     int
+	ScanInterval         time.Duration
+	IdleInterval         time.Duration
+	RescanInterval       time.Duration
+	ScanTimeout          time.Duration
+	ProbeSpacing         time.Duration
+	OnDemandProbeDelay   time.Duration
+	StatsRefreshInterval time.Duration
+	MaxToplistRank       int
 }
 
 // DefaultConfig returns conservative single-worker rate-limited defaults.
 func DefaultConfig() Config {
 	return Config{
-		ScanInterval:       1 * time.Second,
-		IdleInterval:       5 * time.Second,
-		RescanInterval:     7 * 24 * time.Hour,
-		ScanTimeout:        10 * time.Second,
-		ProbeSpacing:       10 * time.Minute,
-		OnDemandProbeDelay: 500 * time.Millisecond,
+		ScanInterval:         1 * time.Second,
+		IdleInterval:         5 * time.Second,
+		RescanInterval:       7 * 24 * time.Hour,
+		ScanTimeout:          10 * time.Second,
+		ProbeSpacing:         10 * time.Minute,
+		OnDemandProbeDelay:   500 * time.Millisecond,
+		StatsRefreshInterval: 15 * time.Minute,
 	}
 }
 
@@ -59,6 +61,9 @@ func New(repo *db.Repository, sc *scanner.Scanner, cfg Config, logger *slog.Logg
 	if cfg.OnDemandProbeDelay < 0 {
 		cfg.OnDemandProbeDelay = 500 * time.Millisecond
 	}
+	if cfg.StatsRefreshInterval <= 0 {
+		cfg.StatsRefreshInterval = 15 * time.Minute
+	}
 	return &Worker{
 		repo:    repo,
 		scanner: sc,
@@ -75,6 +80,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		"scan_timeout", w.cfg.ScanTimeout.String(),
 		"probe_spacing", w.cfg.ProbeSpacing.String(),
 		"ondemand_probe_delay", w.cfg.OnDemandProbeDelay.String(),
+		"stats_refresh_interval", w.cfg.StatsRefreshInterval.String(),
 		"max_toplist_rank", w.cfg.MaxToplistRank,
 	)
 
@@ -83,7 +89,6 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 
 	lastStatsRefresh := time.Time{}
-	scansSinceRefresh := 0
 
 	for {
 		if ctx.Err() != nil {
@@ -102,14 +107,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		if job != nil {
 			w.processQueueJob(ctx, job)
-			scansSinceRefresh++
-			if time.Since(lastStatsRefresh) > 10*time.Minute || scansSinceRefresh >= 25 {
-				if err := w.repo.RefreshDailyStats(ctx); err != nil {
-					w.logger.Warn("failed to refresh daily stats", "error", err)
-				}
-				lastStatsRefresh = time.Now()
-				scansSinceRefresh = 0
-			}
+			w.maybeRefreshStats(ctx, &lastStatsRefresh)
 			if !sleepCtx(ctx, 250*time.Millisecond) {
 				return nil
 			}
@@ -127,14 +125,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		if probe != nil {
 			w.processKexProbe(ctx, probe)
-			scansSinceRefresh++
-			if time.Since(lastStatsRefresh) > 10*time.Minute || scansSinceRefresh >= 50 {
-				if err := w.repo.RefreshDailyStats(ctx); err != nil {
-					w.logger.Warn("failed to refresh daily stats", "error", err)
-				}
-				lastStatsRefresh = time.Now()
-				scansSinceRefresh = 0
-			}
+			w.maybeRefreshStats(ctx, &lastStatsRefresh)
 			if !sleepCtx(ctx, w.cfg.ScanInterval) {
 				return nil
 			}
@@ -152,14 +143,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 		if due != nil {
 			w.processToplistDomain(ctx, due)
-			scansSinceRefresh++
-			if time.Since(lastStatsRefresh) > 10*time.Minute || scansSinceRefresh >= 50 {
-				if err := w.repo.RefreshDailyStats(ctx); err != nil {
-					w.logger.Warn("failed to refresh daily stats", "error", err)
-				}
-				lastStatsRefresh = time.Now()
-				scansSinceRefresh = 0
-			}
+			w.maybeRefreshStats(ctx, &lastStatsRefresh)
 			if !sleepCtx(ctx, w.cfg.ScanInterval) {
 				return nil
 			}
@@ -167,16 +151,21 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 
 		// 4. Nothing due — refresh daily stats if stale and sleep.
-		if time.Since(lastStatsRefresh) > 15*time.Minute {
-			if err := w.repo.RefreshDailyStats(ctx); err != nil {
-				w.logger.Warn("failed to refresh daily stats", "error", err)
-			}
-			lastStatsRefresh = time.Now()
-		}
+		w.maybeRefreshStats(ctx, &lastStatsRefresh)
 		if !sleepCtx(ctx, w.cfg.IdleInterval) {
 			return nil
 		}
 	}
+}
+
+func (w *Worker) maybeRefreshStats(ctx context.Context, lastRefresh *time.Time) {
+	if !lastRefresh.IsZero() && time.Since(*lastRefresh) < w.cfg.StatsRefreshInterval {
+		return
+	}
+	if err := w.repo.RefreshDailyStats(ctx); err != nil {
+		w.logger.Warn("failed to refresh daily stats", "error", err)
+	}
+	*lastRefresh = time.Now()
 }
 
 func (w *Worker) processQueueJob(ctx context.Context, job *db.ScanJob) {
