@@ -1585,7 +1585,6 @@ func (r *Repository) BrowseDomains(ctx context.Context, f DomainListFilter) (*Do
 		LEFT JOIN certificates c ON c.cert_hash = d.current_leaf_cert_hash
 		WHERE %s
 		ORDER BY
-			CASE WHEN d.current_status = 'pending' THEN 1 ELSE 0 END ASC,
 			d.is_toplist DESC,
 			d.toplist_rank ASC NULLS LAST,
 			d.host ASC

@@ -133,16 +133,18 @@ func newRootCmd() *cobra.Command {
 					SubmitRateLimit: envInt("PQO_SUBMIT_RATE_LIMIT", 10),
 					SubmitWindow:    envDuration("PQO_SUBMIT_RATE_WINDOW", time.Hour),
 					DomainCooldown:  envDuration("PQO_DOMAIN_COOLDOWN", 10*time.Minute),
+					StatsCacheTTL:   envDuration("PQO_STATS_CACHE_TTL", 2*time.Minute),
 				}, newLogger(verbose))
 			case "worker":
 				wcfg := worker.Config{
-					ScanInterval:       envDuration("PQO_SCAN_INTERVAL", 1*time.Second),
-					IdleInterval:       envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
-					RescanInterval:     time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
-					ScanTimeout:        envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
-					ProbeSpacing:       envDuration("PQO_PROBE_SPACING", 10*time.Minute),
-					OnDemandProbeDelay: envDuration("PQO_ONDEMAND_PROBE_DELAY", 500*time.Millisecond),
-					MaxToplistRank:     envInt("PQO_MAX_TOPLIST_RANK", 0),
+					ScanInterval:         envDuration("PQO_SCAN_INTERVAL", 1*time.Second),
+					IdleInterval:         envDuration("PQO_IDLE_INTERVAL", 5*time.Second),
+					RescanInterval:       time.Duration(envInt("PQO_RESCAN_DAYS", 7)) * 24 * time.Hour,
+					ScanTimeout:          envDuration("PQO_SCAN_TIMEOUT", 10*time.Second),
+					ProbeSpacing:         envDuration("PQO_PROBE_SPACING", 10*time.Minute),
+					OnDemandProbeDelay:   envDuration("PQO_ONDEMAND_PROBE_DELAY", 500*time.Millisecond),
+					StatsRefreshInterval: envDuration("PQO_STATS_REFRESH_INTERVAL", 15*time.Minute),
+					MaxToplistRank:       envInt("PQO_MAX_TOPLIST_RANK", 0),
 				}
 				return runWorker(cmd.Context(), dbf.toConfig(), wcfg, newLogger(verbose))
 			case "migrate":
@@ -159,7 +161,7 @@ func newRootCmd() *cobra.Command {
 	var webListen string
 	var webShowVersion bool
 	var webRateLimit int
-	var webRateWindow, webCooldown time.Duration
+	var webRateWindow, webCooldown, webStatsCacheTTL time.Duration
 	var webDB dbFlags
 	serveWebCmd := &cobra.Command{
 		Use:   "serve-web",
@@ -172,6 +174,7 @@ func newRootCmd() *cobra.Command {
 				SubmitRateLimit: webRateLimit,
 				SubmitWindow:    webRateWindow,
 				DomainCooldown:  webCooldown,
+				StatsCacheTTL:   webStatsCacheTTL,
 			}
 			if !cmd.Flags().Changed("show-version") {
 				cfg.ShowVersion = envBool("SHOW_VERSION", true)
@@ -185,6 +188,9 @@ func newRootCmd() *cobra.Command {
 			if !cmd.Flags().Changed("domain-cooldown") {
 				cfg.DomainCooldown = envDuration("PQO_DOMAIN_COOLDOWN", 10*time.Minute)
 			}
+			if !cmd.Flags().Changed("stats-cache-ttl") {
+				cfg.StatsCacheTTL = envDuration("PQO_STATS_CACHE_TTL", 2*time.Minute)
+			}
 			return runWeb(cmd.Context(), webDB.toConfig(), cfg, newLogger(verbose))
 		},
 	}
@@ -194,9 +200,10 @@ func newRootCmd() *cobra.Command {
 	serveWebCmd.Flags().IntVar(&webRateLimit, "submit-rate-limit", 10, "Max submissions per IP per window (env: PQO_SUBMIT_RATE_LIMIT)")
 	serveWebCmd.Flags().DurationVar(&webRateWindow, "submit-rate-window", time.Hour, "Submission rate limit window (env: PQO_SUBMIT_RATE_WINDOW)")
 	serveWebCmd.Flags().DurationVar(&webCooldown, "domain-cooldown", 10*time.Minute, "Per-domain rescan cooldown (env: PQO_DOMAIN_COOLDOWN)")
+	serveWebCmd.Flags().DurationVar(&webStatsCacheTTL, "stats-cache-ttl", 2*time.Minute, "In-memory cache TTL for home dashboard statistics, 0 disables (env: PQO_STATS_CACHE_TTL)")
 
 	// worker
-	var wScanInterval, wIdleInterval, wTimeout, wProbeSpacing, wOnDemandDelay time.Duration
+	var wScanInterval, wIdleInterval, wTimeout, wProbeSpacing, wOnDemandDelay, wStatsRefreshInterval time.Duration
 	var wRescanDays, wMaxRank int
 	var workerDB dbFlags
 	workerCmd := &cobra.Command{
@@ -204,13 +211,14 @@ func newRootCmd() *cobra.Command {
 		Short: "Run the single-threaded background TLS scanner worker",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := worker.Config{
-				ScanInterval:       wScanInterval,
-				IdleInterval:       wIdleInterval,
-				RescanInterval:     time.Duration(wRescanDays) * 24 * time.Hour,
-				ScanTimeout:        wTimeout,
-				ProbeSpacing:       wProbeSpacing,
-				OnDemandProbeDelay: wOnDemandDelay,
-				MaxToplistRank:     wMaxRank,
+				ScanInterval:         wScanInterval,
+				IdleInterval:         wIdleInterval,
+				RescanInterval:       time.Duration(wRescanDays) * 24 * time.Hour,
+				ScanTimeout:          wTimeout,
+				ProbeSpacing:         wProbeSpacing,
+				OnDemandProbeDelay:   wOnDemandDelay,
+				StatsRefreshInterval: wStatsRefreshInterval,
+				MaxToplistRank:       wMaxRank,
 			}
 			if !cmd.Flags().Changed("scan-interval") {
 				cfg.ScanInterval = envDuration("PQO_SCAN_INTERVAL", 1*time.Second)
@@ -230,6 +238,9 @@ func newRootCmd() *cobra.Command {
 			if !cmd.Flags().Changed("ondemand-probe-delay") {
 				cfg.OnDemandProbeDelay = envDuration("PQO_ONDEMAND_PROBE_DELAY", 500*time.Millisecond)
 			}
+			if !cmd.Flags().Changed("stats-refresh-interval") {
+				cfg.StatsRefreshInterval = envDuration("PQO_STATS_REFRESH_INTERVAL", 15*time.Minute)
+			}
 			if !cmd.Flags().Changed("max-toplist-rank") {
 				cfg.MaxToplistRank = envInt("PQO_MAX_TOPLIST_RANK", 0)
 			}
@@ -243,6 +254,7 @@ func newRootCmd() *cobra.Command {
 	workerCmd.Flags().DurationVar(&wTimeout, "scan-timeout", 10*time.Second, "Per-connection TLS scan timeout (env: PQO_SCAN_TIMEOUT)")
 	workerCmd.Flags().DurationVar(&wProbeSpacing, "probe-spacing", 10*time.Minute, "Minimum spacing between staggered PQ algorithm probes to the same domain (env: PQO_PROBE_SPACING)")
 	workerCmd.Flags().DurationVar(&wOnDemandDelay, "ondemand-probe-delay", 500*time.Millisecond, "Delay between sequential PQ probes for on-demand /inspect scans (env: PQO_ONDEMAND_PROBE_DELAY)")
+	workerCmd.Flags().DurationVar(&wStatsRefreshInterval, "stats-refresh-interval", 15*time.Minute, "Minimum interval between daily_stats snapshot refreshes (env: PQO_STATS_REFRESH_INTERVAL)")
 	workerCmd.Flags().IntVar(&wMaxRank, "max-toplist-rank", 0, "Maximum toplist rank to crawl, 0 = unlimited (env: PQO_MAX_TOPLIST_RANK)")
 
 	// migrate
