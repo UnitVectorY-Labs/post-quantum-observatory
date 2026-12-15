@@ -205,6 +205,50 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 			}
 			return "uvy-status--info"
 		},
+		"cipherCatLabel": func(c string) string {
+			switch c {
+			case scanner.CipherCategoryCNSA2:
+				return "CNSA 2.0 · 256-bit"
+			case scanner.CipherCategoryTLS13_256:
+				return "TLS 1.3 · 256-bit"
+			case scanner.CipherCategoryTLS13_128:
+				return "TLS 1.3 · 128-bit"
+			case scanner.CipherCategoryTLS12ECDHE:
+				return "TLS 1.2 · Classical"
+			case scanner.CipherCategoryTLS12RSA:
+				return "TLS 1.2 · Legacy RSA"
+			default:
+				return c
+			}
+		},
+		"cipherCatBadgeClass": func(c string) string {
+			switch c {
+			case scanner.CipherCategoryCNSA2:
+				return "uvy-status--ok"
+			case scanner.CipherCategoryTLS13_256:
+				return "uvy-status--info"
+			case scanner.CipherCategoryTLS13_128, scanner.CipherCategoryTLS12ECDHE:
+				return "uvy-status--warn"
+			case scanner.CipherCategoryTLS12RSA:
+				return "uvy-status--danger"
+			default:
+				return ""
+			}
+		},
+		"cipherCatBarClass": func(c string) string {
+			switch c {
+			case scanner.CipherCategoryCNSA2:
+				return "pqo-bar-fill--pq"
+			case scanner.CipherCategoryTLS13_256:
+				return "pqo-bar-fill--hybrid"
+			case scanner.CipherCategoryTLS13_128, scanner.CipherCategoryTLS12ECDHE:
+				return "pqo-bar-fill--warn"
+			case scanner.CipherCategoryTLS12RSA:
+				return "pqo-bar-fill--danger"
+			default:
+				return ""
+			}
+		},
 		"joinAlgs": func(algs []string) string {
 			if len(algs) == 0 {
 				return "None"

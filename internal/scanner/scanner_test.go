@@ -149,23 +149,56 @@ func TestScanWithProbesMultiPQ(t *testing.T) {
 		t.Fatalf("expected baseline KeyExchange X25519MLKEM768, got %s", res.KeyExchange)
 	}
 	if len(res.KexProbes) != len(PQProbeAlgorithms) {
-		t.Fatalf("expected %d probes, got %d", len(PQProbeAlgorithms), len(res.KexProbes))
+		t.Fatalf("expected %d PQ probes, got %d", len(PQProbeAlgorithms), len(res.KexProbes))
+	}
+	if len(res.ClassicalKexProbes) != len(ClassicalProbeAlgorithms) {
+		t.Fatalf("expected %d classical KEX probes, got %d", len(ClassicalProbeAlgorithms), len(res.ClassicalKexProbes))
+	}
+	if len(res.CipherProbes) != len(CipherProbeSuites) {
+		t.Fatalf("expected %d cipher probes, got %d", len(CipherProbeSuites), len(res.CipherProbes))
 	}
 
-	want := map[string]bool{
+	wantPQ := map[string]bool{
 		"X25519MLKEM768":    true,
 		"SecP256r1MLKEM768": false,
 		"SecP384r1MLKEM1024": true,
 		"ML-KEM-1024":       false,
 	}
 	for _, p := range res.KexProbes {
-		if p.Supported != want[p.Algorithm] {
-			t.Errorf("probe %s: supported=%v (status=%s), want %v", p.Algorithm, p.Supported, p.Status, want[p.Algorithm])
+		if p.Supported != wantPQ[p.Algorithm] {
+			t.Errorf("PQ probe %s: supported=%v (status=%s), want %v", p.Algorithm, p.Supported, p.Status, wantPQ[p.Algorithm])
 		}
 	}
-	// Baseline already proved X25519MLKEM768, so only 1 + 3 = 4 total connections should be made.
-	if got := conns.Load(); got != 4 {
-		t.Errorf("expected 4 TLS connections (1 baseline + 3 remaining probes), got %d", got)
+
+	wantClassical := map[string]bool{
+		"X25519": true,
+		"P-256":  false,
+		"P-384":  false,
+		"P-521":  false,
+	}
+	for _, p := range res.ClassicalKexProbes {
+		if p.Supported != wantClassical[p.Algorithm] {
+			t.Errorf("classical probe %s: supported=%v (status=%s), want %v", p.Algorithm, p.Supported, p.Status, wantClassical[p.Algorithm])
+		}
+	}
+
+	wantCipher := map[string]bool{
+		"TLS_AES_256_GCM_SHA384":       true,
+		"TLS_CHACHA20_POLY1305_SHA256": true,
+		"TLS_AES_128_GCM_SHA256":       true,
+		"TLS 1.2 (ECDHE)":              true,
+		"TLS 1.2 (Static RSA)":         false,
+	}
+	for _, p := range res.CipherProbes {
+		if p.Supported != wantCipher[p.CipherSuite] {
+			t.Errorf("cipher probe %s: supported=%v (status=%s err=%s), want %v", p.CipherSuite, p.Supported, p.Status, p.ErrorMessage, wantCipher[p.CipherSuite])
+		}
+	}
+
+	// Baseline proved X25519MLKEM768 and 1 TLS 1.3 cipher suite:
+	// 1 baseline + 3 PQ + 4 classical + 4 cipher = 12 connections.
+	if got := conns.Load(); got != 12 {
+		t.Errorf("expected 12 TLS connections, got %d", got)
 	}
 }
 
@@ -184,10 +217,73 @@ func TestScanWithProbesTLS12SkipsPQConnections(t *testing.T) {
 	}
 	for _, p := range res.KexProbes {
 		if p.Supported || p.Status != ProbeStatusUnsupported {
-			t.Errorf("expected TLS 1.2 probe %s unsupported, got status=%s supported=%v", p.Algorithm, p.Status, p.Supported)
+			t.Errorf("expected TLS 1.2 PQ probe %s unsupported, got status=%s supported=%v", p.Algorithm, p.Status, p.Supported)
 		}
 	}
-	if got := conns.Load(); got != 1 {
-		t.Errorf("expected exactly 1 connection for TLS 1.2 host, got %d", got)
+	// Classical X25519 was already negotiated on baseline; TLS 1.2 (ECDHE) was also proved on baseline.
+	// TLS 1.3 cipher suites are skipped without extra connections.
+	// Total connections: 1 baseline + 3 remaining classical KEX + 1 remaining TLS 1.2 Static RSA = 5.
+	if got := conns.Load(); got != 5 {
+		t.Errorf("expected 5 connections for TLS 1.2 host, got %d", got)
+	}
+}
+
+func TestProbeTLS13CipherSuiteAlert(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 2048)
+				_, _ = conn.Read(buf)
+				// Respond with TLS fatal handshake_failure alert (level=2, desc=40)
+				_, _ = conn.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+			}(c)
+		}
+	}()
+
+	sc := New(5 * time.Second)
+	sc.dialOverride = func(ctx context.Context, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", ln.Addr().String())
+	}
+
+	probe, ok := LookupCipherProbe("TLS_AES_128_GCM_SHA256")
+	if !ok {
+		t.Fatal("expected TLS_AES_128_GCM_SHA256 probe")
+	}
+	got := sc.ProbeCipherSuite(context.Background(), "local.example.test", probe)
+	if got.Supported || got.Status != ProbeStatusUnsupported {
+		t.Fatalf("expected unsupported on TLS alert, got %+v", got)
+	}
+}
+
+func TestBaselineProvesCipherAndLookup(t *testing.T) {
+	if !BaselineProvesCipher("TLS 1.3", "TLS_AES_256_GCM_SHA384", "TLS_AES_256_GCM_SHA384") {
+		t.Error("expected TLS 1.3 exact match to be proven")
+	}
+	if BaselineProvesCipher("TLS 1.3", "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384") {
+		t.Error("did not expect mismatched TLS 1.3 suite to be proven")
+	}
+	if !BaselineProvesCipher("TLS 1.2", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS 1.2 (ECDHE)") {
+		t.Error("expected TLS 1.2 ECDHE to be proven")
+	}
+	if !BaselineProvesCipher("TLS 1.2", "TLS_RSA_WITH_AES_128_GCM_SHA256", "TLS 1.2 (Static RSA)") {
+		t.Error("expected TLS 1.2 Static RSA to be proven")
+	}
+	if alg, ok := LookupKexAlgorithm("X25519"); !ok || alg.PQClass != PQClassClassical {
+		t.Errorf("LookupKexAlgorithm(X25519) = (%+v, %v)", alg, ok)
+	}
+	if alg, ok := LookupKexAlgorithm("ML-KEM-1024"); !ok || alg.PQClass != PQClassPurePQ {
+		t.Errorf("LookupKexAlgorithm(ML-KEM-1024) = (%+v, %v)", alg, ok)
 	}
 }

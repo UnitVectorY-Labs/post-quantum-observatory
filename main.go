@@ -391,6 +391,18 @@ func newRootCmd() *cobra.Command {
 				}
 				fmt.Printf("  %-20s %-10s %s%s\n", p.Algorithm, "("+p.PQClass+")", p.Status, extra)
 			}
+			fmt.Printf("Classical Key Exchange Support:\n")
+			for _, p := range res.ClassicalKexProbes {
+				extra := ""
+				if p.HelloRetryRequest {
+					extra = " [HRR]"
+				}
+				fmt.Printf("  %-20s %-10s %s%s\n", p.Algorithm, "("+p.PQClass+")", p.Status, extra)
+			}
+			fmt.Printf("Cipher Suite & Protocol Support:\n")
+			for _, p := range res.CipherProbes {
+				fmt.Printf("  %-30s %-9s %s\n", p.CipherSuite, "("+p.TLSVersion+")", p.Status)
+			}
 			fmt.Printf("Duration:        %dms\n", res.DurationMs)
 			return nil
 		},

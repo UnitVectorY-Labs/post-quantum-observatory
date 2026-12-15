@@ -93,3 +93,16 @@
   flex-wrap: wrap;
   gap: var(--uvy-space-2);
 }
+
+.pqo-subsection {
+  margin-top: var(--uvy-space-4);
+}
+
+.pqo-subhead {
+  margin: 0 0 var(--uvy-space-2);
+  font-size: var(--uvy-text-sm);
+  font-weight: 600;
+  color: var(--uvy-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

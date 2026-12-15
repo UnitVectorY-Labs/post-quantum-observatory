@@ -114,7 +114,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			continue
 		}
 
-		// 2. Run one due staggered PQ key exchange probe (spaced over time per domain).
+		// 2. Run one due staggered key exchange probe (PQ prioritized before classical).
 		probe, err := w.repo.NextDueKexProbe(ctx, w.cfg.MaxToplistRank)
 		if err != nil {
 			w.logger.Error("failed to fetch next due kex probe", "error", err)
@@ -132,7 +132,25 @@ func (w *Worker) Run(ctx context.Context) error {
 			continue
 		}
 
-		// 3. Otherwise pick one due domain from the weekly toplist survey for a baseline scan.
+		// 3. Run one due staggered cipher suite / legacy protocol probe.
+		cipherProbe, err := w.repo.NextDueCipherProbe(ctx, w.cfg.MaxToplistRank)
+		if err != nil {
+			w.logger.Error("failed to fetch next due cipher probe", "error", err)
+			if !sleepCtx(ctx, w.cfg.IdleInterval) {
+				return nil
+			}
+			continue
+		}
+		if cipherProbe != nil {
+			w.processCipherProbe(ctx, cipherProbe)
+			w.maybeRefreshStats(ctx, &lastStatsRefresh)
+			if !sleepCtx(ctx, w.cfg.ScanInterval) {
+				return nil
+			}
+			continue
+		}
+
+		// 4. Otherwise pick one due domain from the weekly toplist survey for a baseline scan.
 		due, err := w.repo.NextDueToplistDomain(ctx, w.cfg.MaxToplistRank)
 		if err != nil {
 			w.logger.Error("failed to fetch next due toplist domain", "error", err)
@@ -197,9 +215,9 @@ func (w *Worker) processQueueJob(ctx context.Context, job *db.ScanJob) {
 }
 
 func (w *Worker) processKexProbe(ctx context.Context, due *db.DueKexProbe) {
-	alg, ok := scanner.LookupPQAlgorithm(due.Algorithm)
+	alg, ok := scanner.LookupKexAlgorithm(due.Algorithm)
 	if !ok {
-		w.logger.Warn("skipping unknown PQ algorithm probe", "host", due.Host, "algorithm", due.Algorithm)
+		w.logger.Warn("skipping unknown key exchange algorithm probe", "host", due.Host, "algorithm", due.Algorithm)
 		return
 	}
 	res := w.scanner.ProbeKex(ctx, due.EffectiveHost, alg)
@@ -207,13 +225,36 @@ func (w *Worker) processKexProbe(ctx context.Context, due *db.DueKexProbe) {
 		w.logger.Error("failed to persist kex probe", "host", due.Host, "algorithm", due.Algorithm, "error", err)
 		return
 	}
-	w.logger.Info("probed PQ key exchange",
+	w.logger.Info("probed key exchange algorithm",
 		"host", due.Host,
 		"effective_host", due.EffectiveHost,
 		"algorithm", res.Algorithm,
+		"class", res.PQClass,
 		"status", res.Status,
 		"supported", res.Supported,
 		"hrr", res.HelloRetryRequest,
+		"duration_ms", res.DurationMs,
+	)
+}
+
+func (w *Worker) processCipherProbe(ctx context.Context, due *db.DueCipherProbe) {
+	cp, ok := scanner.LookupCipherProbe(due.CipherSuite)
+	if !ok {
+		w.logger.Warn("skipping unknown cipher suite probe", "host", due.Host, "cipher_suite", due.CipherSuite)
+		return
+	}
+	res := w.scanner.ProbeCipherSuite(ctx, due.EffectiveHost, cp)
+	if err := w.repo.RecordCipherProbeResult(ctx, due.DomainID, res); err != nil {
+		w.logger.Error("failed to persist cipher probe", "host", due.Host, "cipher_suite", due.CipherSuite, "error", err)
+		return
+	}
+	w.logger.Info("probed cipher suite",
+		"host", due.Host,
+		"effective_host", due.EffectiveHost,
+		"cipher_suite", res.CipherSuite,
+		"tls_version", res.TLSVersion,
+		"status", res.Status,
+		"supported", res.Supported,
 		"duration_ms", res.DurationMs,
 	)
 }

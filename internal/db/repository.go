@@ -52,12 +52,20 @@ type DueDomain struct {
 	Host string
 }
 
-// DueKexProbe represents a single scheduled PQ key exchange probe for a domain.
+// DueKexProbe represents a single scheduled key exchange probe for a domain.
 type DueKexProbe struct {
 	DomainID      int64
 	Host          string
 	EffectiveHost string
 	Algorithm     string
+}
+
+// DueCipherProbe represents a single scheduled cipher suite probe for a domain.
+type DueCipherProbe struct {
+	DomainID      int64
+	Host          string
+	EffectiveHost string
+	CipherSuite   string
 }
 
 // BreakdownRow holds a single algorithm/category count and percentage.
@@ -85,6 +93,33 @@ type AlgorithmSupportRow struct {
 	ProbedCerts    int
 	SupportPct     float64
 	CertSupportPct float64
+}
+
+// CipherSupportRow holds per-cipher-suite support stats across probed reachable domains.
+type CipherSupportRow struct {
+	CipherSuite    string
+	TLSVersion     string
+	Category       string
+	SupportedCount int
+	ProbedCount    int
+	PendingCount   int
+	ErrorCount     int
+	UniqueCerts    int
+	ProbedCerts    int
+	SupportPct     float64
+	CertSupportPct float64
+}
+
+// DomainCipherSupport represents the probe result for one cipher suite or family on a domain.
+type DomainCipherSupport struct {
+	CipherSuite  string
+	TLSVersion   string
+	Category     string
+	Status       string
+	Supported    bool
+	ErrorMessage string
+	LastProbedAt sql.NullTime
+	NextProbeAt  sql.NullTime
 }
 
 // KexCombinationRow holds counts for a mutually exclusive set of supported PQ
@@ -164,21 +199,23 @@ type CNSACriterionRow struct {
 
 // DashboardStats holds all aggregations rendered on the home dashboard.
 type DashboardStats struct {
-	Toplist            ScopeSummary
-	Submissions        ScopeSummary
-	PQAlgorithmSupport []AlgorithmSupportRow
-	PQCombinations     []KexCombinationRow
-	CNSAReadiness      []CNSACriterionRow
-	KeyExchanges       []BreakdownRow
-	CipherSuites       []BreakdownRow
-	LeafSignatures     []BreakdownRow
-	LeafPublicKeys     []BreakdownRow
-	TLSVersions        []BreakdownRow
-	ErrorBreakdown     []BreakdownRow
-	TopSharedCerts     []SharedCertSummary
-	QueuePending       int
-	PendingKexProbes   int
-	LastScanTime       sql.NullTime
+	Toplist             ScopeSummary
+	Submissions         ScopeSummary
+	PQAlgorithmSupport  []AlgorithmSupportRow
+	ClassicalKexSupport []AlgorithmSupportRow
+	CipherSuiteSupport  []CipherSupportRow
+	PQCombinations      []KexCombinationRow
+	CNSAReadiness       []CNSACriterionRow
+	KeyExchanges        []BreakdownRow
+	CipherSuites        []BreakdownRow
+	LeafSignatures      []BreakdownRow
+	LeafPublicKeys      []BreakdownRow
+	TLSVersions         []BreakdownRow
+	ErrorBreakdown      []BreakdownRow
+	TopSharedCerts      []SharedCertSummary
+	QueuePending        int
+	PendingKexProbes    int
+	LastScanTime        sql.NullTime
 }
 
 // DomainListFilter filters the public post-quantum browse directory.
@@ -290,6 +327,8 @@ type DomainDetail struct {
 	TotalScans          int
 	SharedCertCount     int
 	KexSupport          []DomainKexSupport
+	ClassicalKexSupport []DomainKexSupport
+	CipherSupport       []DomainCipherSupport
 	Certificates        []CertDetail
 	History             []DomainHistoryItem
 }
@@ -499,8 +538,8 @@ func (r *Repository) NextDueToplistDomain(ctx context.Context, maxRank int) (*Du
 	return d, nil
 }
 
-// NextDueKexProbe returns the next single staggered PQ key exchange probe due
-// for a reachable top-list domain.
+// NextDueKexProbe returns the next single staggered key exchange probe due
+// for a reachable top-list domain, prioritizing PQ probes before classical ones.
 func (r *Repository) NextDueKexProbe(ctx context.Context, maxRank int) (*DueKexProbe, error) {
 	p := &DueKexProbe{}
 	var err error
@@ -514,7 +553,8 @@ func (r *Repository) NextDueKexProbe(ctx context.Context, maxRank int) (*DueKexP
 			  AND d.current_status = 'ok'
 			  AND d.is_toplist = TRUE
 			  AND d.toplist_rank <= $1
-			ORDER BY ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
+			ORDER BY CASE WHEN ks.pq_class IN ('hybrid_pq', 'pure_pq') THEN 0 ELSE 1 END,
+			         ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
 			LIMIT 1
 		`, maxRank).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.Algorithm)
 	} else {
@@ -526,7 +566,8 @@ func (r *Repository) NextDueKexProbe(ctx context.Context, maxRank int) (*DueKexP
 			  AND (ks.next_probe_at IS NULL OR ks.next_probe_at <= NOW())
 			  AND d.current_status = 'ok'
 			  AND d.is_toplist = TRUE
-			ORDER BY ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
+			ORDER BY CASE WHEN ks.pq_class IN ('hybrid_pq', 'pure_pq') THEN 0 ELSE 1 END,
+			         ks.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, ks.domain_id ASC
 			LIMIT 1
 		`).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.Algorithm)
 	}
@@ -537,6 +578,67 @@ func (r *Repository) NextDueKexProbe(ctx context.Context, maxRank int) (*DueKexP
 		return nil, err
 	}
 	return p, nil
+}
+
+// NextDueCipherProbe returns the next single staggered cipher suite probe due
+// for a reachable top-list domain.
+func (r *Repository) NextDueCipherProbe(ctx context.Context, maxRank int) (*DueCipherProbe, error) {
+	p := &DueCipherProbe{}
+	var err error
+	if maxRank > 0 {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT cs.domain_id, d.host, COALESCE(NULLIF(d.effective_host, ''), d.host), cs.cipher_suite
+			FROM domain_cipher_support cs
+			JOIN domains d ON d.id = cs.domain_id
+			WHERE cs.status = 'pending'
+			  AND (cs.next_probe_at IS NULL OR cs.next_probe_at <= NOW())
+			  AND d.current_status = 'ok'
+			  AND d.is_toplist = TRUE
+			  AND d.toplist_rank <= $1
+			ORDER BY cs.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, cs.domain_id ASC
+			LIMIT 1
+		`, maxRank).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.CipherSuite)
+	} else {
+		err = r.db.QueryRowContext(ctx, `
+			SELECT cs.domain_id, d.host, COALESCE(NULLIF(d.effective_host, ''), d.host), cs.cipher_suite
+			FROM domain_cipher_support cs
+			JOIN domains d ON d.id = cs.domain_id
+			WHERE cs.status = 'pending'
+			  AND (cs.next_probe_at IS NULL OR cs.next_probe_at <= NOW())
+			  AND d.current_status = 'ok'
+			  AND d.is_toplist = TRUE
+			ORDER BY cs.next_probe_at ASC NULLS FIRST, d.toplist_rank ASC NULLS LAST, cs.domain_id ASC
+			LIMIT 1
+		`).Scan(&p.DomainID, &p.Host, &p.EffectiveHost, &p.CipherSuite)
+	}
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// RecordCipherProbeResult persists a single cipher suite probe result.
+func (r *Repository) RecordCipherProbeResult(ctx context.Context, domainID int64, probe scanner.CipherProbeResult) error {
+	now := time.Now().UTC()
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO domain_cipher_support (
+			domain_id, cipher_suite, tls_version, category, status, supported,
+			error_message, last_probed_at, next_probe_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)
+		ON CONFLICT (domain_id, cipher_suite) DO UPDATE SET
+			tls_version = EXCLUDED.tls_version,
+			category = EXCLUDED.category,
+			status = EXCLUDED.status,
+			supported = EXCLUDED.supported,
+			error_message = EXCLUDED.error_message,
+			last_probed_at = EXCLUDED.last_probed_at,
+			next_probe_at = NULL
+	`, domainID, probe.CipherSuite, probe.TLSVersion, probe.Category,
+		probe.Status, probe.Supported, probe.ErrorMessage, now)
+	return err
 }
 
 // RecordKexProbeResult persists a single PQ algorithm probe result, recomputes
@@ -566,6 +668,10 @@ func (r *Repository) RecordKexProbeResult(ctx context.Context, domainID int64, p
 		probe.HelloRetryRequest, probe.ErrorMessage, now)
 	if err != nil {
 		return fmt.Errorf("upsert domain_kex_support: %w", err)
+	}
+
+	if probe.PQClass != scanner.PQClassHybridPQ && probe.PQClass != scanner.PQClassPurePQ {
+		return tx.Commit()
 	}
 
 	supportedList, err := recomputeDomainPQSummaryTx(ctx, tx, domainID, now)
@@ -632,7 +738,7 @@ func recomputeDomainPQSummaryTx(ctx context.Context, tx *sql.Tx, domainID int64,
 	rows, err := tx.QueryContext(ctx, `
 		SELECT algorithm, pq_class, status, supported
 		FROM domain_kex_support
-		WHERE domain_id = $1
+		WHERE domain_id = $1 AND pq_class IN ('hybrid_pq', 'pure_pq')
 	`, domainID)
 	if err != nil {
 		return nil, fmt.Errorf("query domain_kex_support: %w", err)
@@ -963,6 +1069,155 @@ func (r *Repository) RecordScanResult(ctx context.Context, host string, isToplis
 		if err != nil {
 			return 0, err
 		}
+
+		// 4b. Persist or schedule classical (non-PQ) key exchange probes
+		if probeSpacing <= 0 {
+			probeSpacing = 10 * time.Minute
+		}
+		if len(res.ClassicalKexProbes) > 0 {
+			for _, p := range res.ClassicalKexProbes {
+				_, err = tx.ExecContext(ctx, `
+					INSERT INTO domain_kex_support (
+						domain_id, algorithm, pq_class, status, supported,
+						hello_retry_request, error_message, last_probed_at, next_probe_at
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)
+					ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+						pq_class = EXCLUDED.pq_class,
+						status = EXCLUDED.status,
+						supported = EXCLUDED.supported,
+						hello_retry_request = EXCLUDED.hello_retry_request,
+						error_message = EXCLUDED.error_message,
+						last_probed_at = EXCLUDED.last_probed_at,
+						next_probe_at = NULL
+				`, domainID, p.Algorithm, p.PQClass, p.Status, p.Supported,
+					p.HelloRetryRequest, p.ErrorMessage, now)
+				if err != nil {
+					return 0, fmt.Errorf("upsert immediate classical kex probe: %w", err)
+				}
+			}
+		} else {
+			classicalIdx := len(scanner.PQProbeAlgorithms) + 1
+			for _, alg := range scanner.ClassicalProbeAlgorithms {
+				if alg.Name == res.KeyExchange {
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_kex_support (
+							domain_id, algorithm, pq_class, status, supported,
+							hello_retry_request, error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,'supported',TRUE,$4,'',$5,NULL)
+						ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+							pq_class = EXCLUDED.pq_class,
+							status = 'supported',
+							supported = TRUE,
+							hello_retry_request = EXCLUDED.hello_retry_request,
+							error_message = '',
+							last_probed_at = EXCLUDED.last_probed_at,
+							next_probe_at = NULL
+					`, domainID, alg.Name, alg.PQClass, res.HelloRetryRequest, now)
+					if err != nil {
+						return 0, fmt.Errorf("upsert baseline-proven classical kex: %w", err)
+					}
+				} else {
+					nextAt := now.Add(time.Duration(classicalIdx) * probeSpacing)
+					classicalIdx++
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_kex_support (
+							domain_id, algorithm, pq_class, status, supported,
+							hello_retry_request, error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,'pending',FALSE,FALSE,'',NULL,$4)
+						ON CONFLICT (domain_id, algorithm) DO UPDATE SET
+							pq_class = EXCLUDED.pq_class,
+							status = 'pending',
+							next_probe_at = EXCLUDED.next_probe_at
+					`, domainID, alg.Name, alg.PQClass, nextAt)
+					if err != nil {
+						return 0, fmt.Errorf("schedule staggered classical kex probe: %w", err)
+					}
+				}
+			}
+		}
+
+		// 4c. Persist or schedule cipher suite & legacy protocol probes
+		if len(res.CipherProbes) > 0 {
+			for _, p := range res.CipherProbes {
+				_, err = tx.ExecContext(ctx, `
+					INSERT INTO domain_cipher_support (
+						domain_id, cipher_suite, tls_version, category, status, supported,
+						error_message, last_probed_at, next_probe_at
+					) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)
+					ON CONFLICT (domain_id, cipher_suite) DO UPDATE SET
+						tls_version = EXCLUDED.tls_version,
+						category = EXCLUDED.category,
+						status = EXCLUDED.status,
+						supported = EXCLUDED.supported,
+						error_message = EXCLUDED.error_message,
+						last_probed_at = EXCLUDED.last_probed_at,
+						next_probe_at = NULL
+				`, domainID, p.CipherSuite, p.TLSVersion, p.Category,
+					p.Status, p.Supported, p.ErrorMessage, now)
+				if err != nil {
+					return 0, fmt.Errorf("upsert immediate cipher probe: %w", err)
+				}
+			}
+		} else {
+			cipherIdx := len(scanner.PQProbeAlgorithms) + len(scanner.ClassicalProbeAlgorithms) + 1
+			for _, cp := range scanner.CipherProbeSuites {
+				if scanner.BaselineProvesCipher(res.TLSVersion, res.CipherSuite, cp.Name) {
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_cipher_support (
+							domain_id, cipher_suite, tls_version, category, status, supported,
+							error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,$4,'supported',TRUE,'',$5,NULL)
+						ON CONFLICT (domain_id, cipher_suite) DO UPDATE SET
+							tls_version = EXCLUDED.tls_version,
+							category = EXCLUDED.category,
+							status = 'supported',
+							supported = TRUE,
+							error_message = '',
+							last_probed_at = EXCLUDED.last_probed_at,
+							next_probe_at = NULL
+					`, domainID, cp.Name, cp.TLSVersion, cp.Category, now)
+					if err != nil {
+						return 0, fmt.Errorf("upsert baseline-proven cipher: %w", err)
+					}
+				} else if cp.TLSVersion == "TLS 1.3" && res.TLSVersion != "TLS 1.3" {
+					reason := fmt.Sprintf("server negotiated %s (TLS 1.3 not supported)", res.TLSVersion)
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_cipher_support (
+							domain_id, cipher_suite, tls_version, category, status, supported,
+							error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,$4,'unsupported',FALSE,$5,$6,NULL)
+						ON CONFLICT (domain_id, cipher_suite) DO UPDATE SET
+							tls_version = EXCLUDED.tls_version,
+							category = EXCLUDED.category,
+							status = 'unsupported',
+							supported = FALSE,
+							error_message = EXCLUDED.error_message,
+							last_probed_at = EXCLUDED.last_probed_at,
+							next_probe_at = NULL
+					`, domainID, cp.Name, cp.TLSVersion, cp.Category, reason, now)
+					if err != nil {
+						return 0, fmt.Errorf("upsert non-tls13 cipher support: %w", err)
+					}
+				} else {
+					nextAt := now.Add(time.Duration(cipherIdx) * probeSpacing)
+					cipherIdx++
+					_, err = tx.ExecContext(ctx, `
+						INSERT INTO domain_cipher_support (
+							domain_id, cipher_suite, tls_version, category, status, supported,
+							error_message, last_probed_at, next_probe_at
+						) VALUES ($1,$2,$3,$4,'pending',FALSE,'',NULL,$5)
+						ON CONFLICT (domain_id, cipher_suite) DO UPDATE SET
+							tls_version = EXCLUDED.tls_version,
+							category = EXCLUDED.category,
+							status = 'pending',
+							next_probe_at = EXCLUDED.next_probe_at
+					`, domainID, cp.Name, cp.TLSVersion, cp.Category, nextAt)
+					if err != nil {
+						return 0, fmt.Errorf("schedule staggered cipher probe: %w", err)
+					}
+				}
+			}
+		}
 	}
 
 	// 5. Change-tracked history: extend latest interval if unchanged, else insert new row
@@ -1030,6 +1285,7 @@ func (r *Repository) RefreshDailyStats(ctx context.Context) error {
 			FROM domain_kex_support ks
 			JOIN domains d ON d.id = ks.domain_id
 			WHERE %s AND d.current_status = 'ok' AND ks.supported = TRUE
+			  AND ks.pq_class IN ('hybrid_pq', 'pure_pq')
 			GROUP BY ks.algorithm
 		`, scope.where)
 		if rows, err := r.db.QueryContext(ctx, algQ); err == nil {
@@ -1117,6 +1373,18 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 
 	// Per-algorithm PQ key exchange support breakdown (independent percentages per probed algorithm)
 	stats.PQAlgorithmSupport, err = r.queryPQAlgorithmSupport(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Per-algorithm classical (non-PQ) key exchange support breakdown
+	stats.ClassicalKexSupport, err = r.queryClassicalKexSupport(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Per-cipher-suite & legacy protocol support breakdown
+	stats.CipherSuiteSupport, err = r.queryCipherSuiteSupport(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1257,6 +1525,7 @@ func (r *Repository) queryPQAlgorithmSupport(ctx context.Context) ([]AlgorithmSu
 		FROM domain_kex_support ks
 		JOIN domains d ON d.id = ks.domain_id
 		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
+		  AND ks.pq_class IN ('hybrid_pq', 'pure_pq')
 		GROUP BY ks.algorithm, ks.pq_class
 	`)
 	if err != nil {
@@ -1294,6 +1563,133 @@ func (r *Repository) queryPQAlgorithmSupport(ctx context.Context) ([]AlgorithmSu
 			out = append(out, AlgorithmSupportRow{
 				Algorithm: alg.Name,
 				PQClass:   alg.PQClass,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (r *Repository) queryClassicalKexSupport(ctx context.Context) ([]AlgorithmSupportRow, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			ks.algorithm,
+			ks.pq_class,
+			COUNT(*) FILTER (WHERE ks.status = 'supported' AND ks.supported = TRUE),
+			COUNT(*) FILTER (WHERE ks.status IN ('supported', 'unsupported')),
+			COUNT(*) FILTER (WHERE ks.status = 'pending'),
+			COUNT(*) FILTER (WHERE ks.status = 'error'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE ks.status = 'supported' AND ks.supported = TRUE),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE ks.status IN ('supported', 'unsupported'))
+		FROM domain_kex_support ks
+		JOIN domains d ON d.id = ks.domain_id
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
+		  AND ks.pq_class = 'classical'
+		GROUP BY ks.algorithm, ks.pq_class
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	byAlg := make(map[string]AlgorithmSupportRow, len(scanner.ClassicalProbeAlgorithms))
+	anyProbed := false
+	for rows.Next() {
+		var row AlgorithmSupportRow
+		if err := rows.Scan(
+			&row.Algorithm, &row.PQClass,
+			&row.SupportedCount, &row.ProbedCount, &row.PendingCount, &row.ErrorCount,
+			&row.UniqueCerts, &row.ProbedCerts,
+		); err != nil {
+			return nil, err
+		}
+		if row.ProbedCount > 0 {
+			anyProbed = true
+			row.SupportPct = float64(row.SupportedCount) * 100.0 / float64(row.ProbedCount)
+		}
+		if row.ProbedCerts > 0 {
+			row.CertSupportPct = float64(row.UniqueCerts) * 100.0 / float64(row.ProbedCerts)
+		}
+		byAlg[row.Algorithm] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !anyProbed {
+		return nil, nil
+	}
+
+	out := make([]AlgorithmSupportRow, 0, len(scanner.ClassicalProbeAlgorithms))
+	for _, alg := range scanner.ClassicalProbeAlgorithms {
+		if row, ok := byAlg[alg.Name]; ok {
+			out = append(out, row)
+		} else {
+			out = append(out, AlgorithmSupportRow{
+				Algorithm: alg.Name,
+				PQClass:   alg.PQClass,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (r *Repository) queryCipherSuiteSupport(ctx context.Context) ([]CipherSupportRow, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT
+			cs.cipher_suite,
+			cs.tls_version,
+			cs.category,
+			COUNT(*) FILTER (WHERE cs.status = 'supported' AND cs.supported = TRUE),
+			COUNT(*) FILTER (WHERE cs.status IN ('supported', 'unsupported')),
+			COUNT(*) FILTER (WHERE cs.status = 'pending'),
+			COUNT(*) FILTER (WHERE cs.status = 'error'),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE cs.status = 'supported' AND cs.supported = TRUE),
+			COUNT(DISTINCT d.current_leaf_cert_hash) FILTER (WHERE cs.status IN ('supported', 'unsupported'))
+		FROM domain_cipher_support cs
+		JOIN domains d ON d.id = cs.domain_id
+		WHERE d.is_toplist = TRUE AND d.current_status = 'ok'
+		GROUP BY cs.cipher_suite, cs.tls_version, cs.category
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	byCipher := make(map[string]CipherSupportRow, len(scanner.CipherProbeSuites))
+	anyProbed := false
+	for rows.Next() {
+		var row CipherSupportRow
+		if err := rows.Scan(
+			&row.CipherSuite, &row.TLSVersion, &row.Category,
+			&row.SupportedCount, &row.ProbedCount, &row.PendingCount, &row.ErrorCount,
+			&row.UniqueCerts, &row.ProbedCerts,
+		); err != nil {
+			return nil, err
+		}
+		if row.ProbedCount > 0 {
+			anyProbed = true
+			row.SupportPct = float64(row.SupportedCount) * 100.0 / float64(row.ProbedCount)
+		}
+		if row.ProbedCerts > 0 {
+			row.CertSupportPct = float64(row.UniqueCerts) * 100.0 / float64(row.ProbedCerts)
+		}
+		byCipher[row.CipherSuite] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !anyProbed {
+		return nil, nil
+	}
+
+	out := make([]CipherSupportRow, 0, len(scanner.CipherProbeSuites))
+	for _, cp := range scanner.CipherProbeSuites {
+		if row, ok := byCipher[cp.Name]; ok {
+			out = append(out, row)
+		} else {
+			out = append(out, CipherSupportRow{
+				CipherSuite: cp.Name,
+				TLSVersion:  cp.TLSVersion,
+				Category:    cp.Category,
 			})
 		}
 	}
@@ -1667,21 +2063,28 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 	}
 	d.SupportedPQKex = []string(sup)
 
-	// Load per-algorithm PQ key exchange support matrix in canonical order
+	// Load per-algorithm PQ and classical key exchange support matrices in canonical order
 	if kRows, err := r.db.QueryContext(ctx, `
 		SELECT algorithm, pq_class, status, supported, hello_retry_request, error_message, last_probed_at, next_probe_at
 		FROM domain_kex_support
 		WHERE domain_id = $1
 	`, d.ID); err == nil {
-		byAlg := make(map[string]DomainKexSupport, len(scanner.PQProbeAlgorithms))
+		byAlg := make(map[string]DomainKexSupport, len(scanner.PQProbeAlgorithms)+len(scanner.ClassicalProbeAlgorithms))
+		hasPQRow := false
+		hasClassicalRow := false
 		for kRows.Next() {
 			var ks DomainKexSupport
 			if err := kRows.Scan(&ks.Algorithm, &ks.PQClass, &ks.Status, &ks.Supported, &ks.HelloRetryRequest, &ks.ErrorMessage, &ks.LastProbedAt, &ks.NextProbeAt); err == nil {
 				byAlg[ks.Algorithm] = ks
+				if ks.PQClass == scanner.PQClassClassical {
+					hasClassicalRow = true
+				} else {
+					hasPQRow = true
+				}
 			}
 		}
 		kRows.Close()
-		if len(byAlg) > 0 {
+		if hasPQRow {
 			for _, alg := range scanner.PQProbeAlgorithms {
 				if ks, ok := byAlg[alg.Name]; ok {
 					d.KexSupport = append(d.KexSupport, ks)
@@ -1690,6 +2093,49 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 						Algorithm: alg.Name,
 						PQClass:   alg.PQClass,
 						Status:    scanner.ProbeStatusPending,
+					})
+				}
+			}
+		}
+		if hasClassicalRow {
+			for _, alg := range scanner.ClassicalProbeAlgorithms {
+				if ks, ok := byAlg[alg.Name]; ok {
+					d.ClassicalKexSupport = append(d.ClassicalKexSupport, ks)
+				} else {
+					d.ClassicalKexSupport = append(d.ClassicalKexSupport, DomainKexSupport{
+						Algorithm: alg.Name,
+						PQClass:   alg.PQClass,
+						Status:    scanner.ProbeStatusPending,
+					})
+				}
+			}
+		}
+	}
+
+	// Load per-cipher-suite & legacy protocol support matrix in canonical order
+	if cRows, err := r.db.QueryContext(ctx, `
+		SELECT cipher_suite, tls_version, category, status, supported, error_message, last_probed_at, next_probe_at
+		FROM domain_cipher_support
+		WHERE domain_id = $1
+	`, d.ID); err == nil {
+		byCipher := make(map[string]DomainCipherSupport, len(scanner.CipherProbeSuites))
+		for cRows.Next() {
+			var cs DomainCipherSupport
+			if err := cRows.Scan(&cs.CipherSuite, &cs.TLSVersion, &cs.Category, &cs.Status, &cs.Supported, &cs.ErrorMessage, &cs.LastProbedAt, &cs.NextProbeAt); err == nil {
+				byCipher[cs.CipherSuite] = cs
+			}
+		}
+		cRows.Close()
+		if len(byCipher) > 0 {
+			for _, cp := range scanner.CipherProbeSuites {
+				if cs, ok := byCipher[cp.Name]; ok {
+					d.CipherSupport = append(d.CipherSupport, cs)
+				} else {
+					d.CipherSupport = append(d.CipherSupport, DomainCipherSupport{
+						CipherSuite: cp.Name,
+						TLSVersion:  cp.TLSVersion,
+						Category:    cp.Category,
+						Status:      scanner.ProbeStatusPending,
 					})
 				}
 			}

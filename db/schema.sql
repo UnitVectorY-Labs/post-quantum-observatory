@@ -115,6 +115,25 @@ CREATE INDEX idx_domain_kex_support_next_probe
 CREATE INDEX idx_domain_kex_support_alg_status
     ON domain_kex_support (algorithm, status, supported);
 
+CREATE TABLE domain_cipher_support (
+    domain_id BIGINT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
+    cipher_suite TEXT NOT NULL,
+    tls_version TEXT NOT NULL,
+    category TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    supported BOOLEAN NOT NULL DEFAULT FALSE,
+    error_message TEXT NOT NULL DEFAULT '',
+    last_probed_at TIMESTAMPTZ,
+    next_probe_at TIMESTAMPTZ,
+    PRIMARY KEY (domain_id, cipher_suite)
+);
+
+CREATE INDEX idx_domain_cipher_support_next_probe
+    ON domain_cipher_support (next_probe_at ASC NULLS FIRST, domain_id ASC)
+    WHERE status = 'pending';
+CREATE INDEX idx_domain_cipher_support_cipher_status
+    ON domain_cipher_support (cipher_suite, status, supported);
+
 CREATE TABLE domain_history (
     id BIGSERIAL PRIMARY KEY,
     domain_id BIGINT NOT NULL REFERENCES domains(id) ON DELETE CASCADE,
