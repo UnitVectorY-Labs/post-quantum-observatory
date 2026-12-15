@@ -107,6 +107,75 @@
   </section>
   {{end}}
 
+  {{if or .ClassicalKexSupport .CipherSupport}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Non-PQ Key Exchange &amp; Cipher Suite Support</h2>
+    </div>
+    {{if .ClassicalKexSupport}}
+    <div class="pqo-subsection">
+      <h3 class="pqo-subhead">Classical Key Exchange</h3>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Classical key exchange support">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Algorithm</th>
+              <th>Class</th>
+              <th>Status</th>
+              <th>HRR</th>
+              <th>Last Checked</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .ClassicalKexSupport}}
+            <tr>
+              <td class="pqo-mono">{{.Algorithm}}</td>
+              <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
+              <td>
+                <span class="uvy-status {{probeStatusBadgeClass .Status}}">{{probeStatusLabel .Status}}</span>
+              </td>
+              <td>{{if .Supported}}{{if .HelloRetryRequest}}<span class="uvy-badge">HRR</span>{{else}}No{{end}}{{else}}—{{end}}</td>
+              <td class="pqo-mono">{{fmtNullTime .LastProbedAt}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{end}}
+
+    {{if .CipherSupport}}
+    <div class="pqo-subsection">
+      <h3 class="pqo-subhead">Cipher Suites &amp; Legacy Protocols</h3>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Cipher suite and legacy protocol support">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Cipher Suite</th>
+              <th>Class</th>
+              <th>Status</th>
+              <th>Last Checked</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .CipherSupport}}
+            <tr>
+              <td class="pqo-mono">{{.CipherSuite}}</td>
+              <td><span class="uvy-status {{cipherCatBadgeClass .Category}}">{{cipherCatLabel .Category}}</span></td>
+              <td>
+                <span class="uvy-status {{probeStatusBadgeClass .Status}}">{{probeStatusLabel .Status}}</span>
+              </td>
+              <td class="pqo-mono">{{fmtNullTime .LastProbedAt}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
   {{if .Certificates}}
   <section class="uvy-panel">
     <div class="uvy-panel__header">

@@ -15,7 +15,7 @@ import (
 var migrationsFS embed.FS
 
 // ExpectedVersion is the schema migration version expected by this binary.
-const ExpectedVersion uint = 2
+const ExpectedVersion uint = 3
 
 func newMigrator(sqlDB *sql.DB) (*migrate.Migrate, error) {
 	srcDriver, err := iofs.New(migrationsFS, "migrations")

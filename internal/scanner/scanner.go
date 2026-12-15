@@ -64,9 +64,31 @@ var PQProbeAlgorithms = []KexAlgorithm{
 	{Name: "ML-KEM-1024", CurveID: tls.MLKEM1024, PQClass: PQClassPurePQ},
 }
 
-// LookupPQAlgorithm returns the KexAlgorithm metadata for a canonical algorithm name.
+// ClassicalProbeAlgorithms is the canonical ordered list of classical (non-PQ)
+// elliptic-curve key exchange groups probed per domain to track classical phase-out.
+var ClassicalProbeAlgorithms = []KexAlgorithm{
+	{Name: "X25519", CurveID: tls.X25519, PQClass: PQClassClassical},
+	{Name: "P-256", CurveID: tls.CurveP256, PQClass: PQClassClassical},
+	{Name: "P-384", CurveID: tls.CurveP384, PQClass: PQClassClassical},
+	{Name: "P-521", CurveID: tls.CurveP521, PQClass: PQClassClassical},
+}
+
+// LookupPQAlgorithm returns the KexAlgorithm metadata for a canonical PQ algorithm name.
 func LookupPQAlgorithm(name string) (KexAlgorithm, bool) {
 	for _, alg := range PQProbeAlgorithms {
+		if alg.Name == name {
+			return alg, true
+		}
+	}
+	return KexAlgorithm{}, false
+}
+
+// LookupKexAlgorithm returns the KexAlgorithm metadata for any probed PQ or classical KEX algorithm.
+func LookupKexAlgorithm(name string) (KexAlgorithm, bool) {
+	if alg, ok := LookupPQAlgorithm(name); ok {
+		return alg, true
+	}
+	for _, alg := range ClassicalProbeAlgorithms {
 		if alg.Name == name {
 			return alg, true
 		}
@@ -118,10 +140,12 @@ type Result struct {
 	ChainSigPQClass   string
 	HelloRetryRequest bool
 	ALPN              string
-	ChainHash         []byte
-	Certificates      []CertInfo
-	KexProbes         []KexProbeResult
-	DurationMs        int64
+	ChainHash          []byte
+	Certificates       []CertInfo
+	KexProbes          []KexProbeResult
+	ClassicalKexProbes []KexProbeResult
+	CipherProbes       []CipherProbeResult
+	DurationMs         int64
 }
 
 // Scanner performs TLS handshakes with post-quantum key exchange preferences.
@@ -180,8 +204,9 @@ func (s *Scanner) Scan(ctx context.Context, host string, tryWWFallback bool) *Re
 }
 
 // ScanWithProbes performs a baseline scan and then probes every remaining
-// post-quantum key exchange algorithm individually, pausing probeDelay between
-// connections. Used for on-demand inspections and CLI scans.
+// post-quantum key exchange algorithm, classical key exchange algorithm, and
+// cipher suite family individually, pausing probeDelay between connections.
+// Used for on-demand inspections and CLI scans.
 func (s *Scanner) ScanWithProbes(ctx context.Context, host string, tryWWFallback bool, probeDelay time.Duration) *Result {
 	start := time.Now()
 	res := s.Scan(ctx, host, tryWWFallback)
@@ -189,6 +214,21 @@ func (s *Scanner) ScanWithProbes(ctx context.Context, host string, tryWWFallback
 		return res
 	}
 
+	waitDelay := func() bool {
+		if probeDelay <= 0 {
+			return true
+		}
+		t := time.NewTimer(probeDelay)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
+
+	// 1. Post-quantum key exchange probes (TLS 1.3 required)
 	res.KexProbes = make([]KexProbeResult, 0, len(PQProbeAlgorithms))
 	if res.TLSVersion != "TLS 1.3" {
 		reason := fmt.Sprintf("server negotiated %s (TLS 1.3 required for PQ KEMs)", res.TLSVersion)
@@ -201,13 +241,36 @@ func (s *Scanner) ScanWithProbes(ctx context.Context, host string, tryWWFallback
 				ErrorMessage: reason,
 			})
 		}
-		res.DurationMs = time.Since(start).Milliseconds()
-		return res
+	} else {
+		for _, alg := range PQProbeAlgorithms {
+			if alg.Name == res.KeyExchange {
+				res.KexProbes = append(res.KexProbes, KexProbeResult{
+					Algorithm:         alg.Name,
+					PQClass:           alg.PQClass,
+					Status:            ProbeStatusSupported,
+					Supported:         true,
+					HelloRetryRequest: res.HelloRetryRequest,
+				})
+				continue
+			}
+			if !waitDelay() {
+				res.KexProbes = append(res.KexProbes, KexProbeResult{
+					Algorithm:    alg.Name,
+					PQClass:      alg.PQClass,
+					Status:       ProbeStatusError,
+					ErrorMessage: "scan cancelled",
+				})
+				continue
+			}
+			res.KexProbes = append(res.KexProbes, s.ProbeKex(ctx, res.EffectiveHost, alg))
+		}
 	}
 
-	for _, alg := range PQProbeAlgorithms {
+	// 2. Classical (non-PQ) key exchange probes (TLS 1.2 / 1.3)
+	res.ClassicalKexProbes = make([]KexProbeResult, 0, len(ClassicalProbeAlgorithms))
+	for _, alg := range ClassicalProbeAlgorithms {
 		if alg.Name == res.KeyExchange {
-			res.KexProbes = append(res.KexProbes, KexProbeResult{
+			res.ClassicalKexProbes = append(res.ClassicalKexProbes, KexProbeResult{
 				Algorithm:         alg.Name,
 				PQClass:           alg.PQClass,
 				Status:            ProbeStatusSupported,
@@ -216,30 +279,61 @@ func (s *Scanner) ScanWithProbes(ctx context.Context, host string, tryWWFallback
 			})
 			continue
 		}
-		if probeDelay > 0 {
-			t := time.NewTimer(probeDelay)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				res.KexProbes = append(res.KexProbes, KexProbeResult{
-					Algorithm:    alg.Name,
-					PQClass:      alg.PQClass,
-					Status:       ProbeStatusError,
-					ErrorMessage: "scan cancelled",
-				})
-				continue
-			case <-t.C:
-			}
+		if !waitDelay() {
+			res.ClassicalKexProbes = append(res.ClassicalKexProbes, KexProbeResult{
+				Algorithm:    alg.Name,
+				PQClass:      alg.PQClass,
+				Status:       ProbeStatusError,
+				ErrorMessage: "scan cancelled",
+			})
+			continue
 		}
-		res.KexProbes = append(res.KexProbes, s.ProbeKex(ctx, res.EffectiveHost, alg))
+		res.ClassicalKexProbes = append(res.ClassicalKexProbes, s.ProbeKex(ctx, res.EffectiveHost, alg))
+	}
+
+	// 3. Cipher suite & legacy protocol probes
+	res.CipherProbes = make([]CipherProbeResult, 0, len(CipherProbeSuites))
+	for _, cp := range CipherProbeSuites {
+		if BaselineProvesCipher(res.TLSVersion, res.CipherSuite, cp.Name) {
+			res.CipherProbes = append(res.CipherProbes, CipherProbeResult{
+				CipherSuite: cp.Name,
+				TLSVersion:  cp.TLSVersion,
+				Category:    cp.Category,
+				Status:      ProbeStatusSupported,
+				Supported:   true,
+			})
+			continue
+		}
+		if cp.TLSVersion == "TLS 1.3" && res.TLSVersion != "TLS 1.3" {
+			res.CipherProbes = append(res.CipherProbes, CipherProbeResult{
+				CipherSuite:  cp.Name,
+				TLSVersion:   cp.TLSVersion,
+				Category:     cp.Category,
+				Status:       ProbeStatusUnsupported,
+				Supported:    false,
+				ErrorMessage: fmt.Sprintf("server negotiated %s (TLS 1.3 not supported)", res.TLSVersion),
+			})
+			continue
+		}
+		if !waitDelay() {
+			res.CipherProbes = append(res.CipherProbes, CipherProbeResult{
+				CipherSuite:  cp.Name,
+				TLSVersion:   cp.TLSVersion,
+				Category:     cp.Category,
+				Status:       ProbeStatusError,
+				ErrorMessage: "scan cancelled",
+			})
+			continue
+		}
+		res.CipherProbes = append(res.CipherProbes, s.ProbeCipherSuite(ctx, res.EffectiveHost, cp))
 	}
 
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res
 }
 
-// ProbeKex opens a single TLS 1.3 connection offering exclusively alg.CurveID
-// to test whether host supports that specific post-quantum key exchange group.
+// ProbeKex opens a single TLS connection offering exclusively alg.CurveID
+// to test whether host supports that specific key exchange group.
 func (s *Scanner) ProbeKex(ctx context.Context, host string, alg KexAlgorithm) KexProbeResult {
 	start := time.Now()
 	out := KexProbeResult{
@@ -263,10 +357,15 @@ func (s *Scanner) ProbeKex(ctx context.Context, host string, alg KexAlgorithm) K
 		_ = rawConn.SetDeadline(dl)
 	}
 
+	minVer := uint16(tls.VersionTLS13)
+	if alg.PQClass == PQClassClassical {
+		minVer = tls.VersionTLS12
+	}
+
 	tlsCfg := &tls.Config{
 		ServerName:         host,
 		InsecureSkipVerify: true,
-		MinVersion:         tls.VersionTLS13,
+		MinVersion:         minVer,
 		MaxVersion:         tls.VersionTLS13,
 		CurvePreferences:   []tls.CurveID{alg.CurveID},
 		NextProtos:         []string{"h2", "http/1.1"},

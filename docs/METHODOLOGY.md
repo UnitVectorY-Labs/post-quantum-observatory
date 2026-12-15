@@ -19,6 +19,7 @@ Post Quantum Observatory therefore uses a two-stage, rate-paced approach:
 
 - **Per-Algorithm Support (Independent)**: Each PQ algorithm's adoption percentage is computed independently out of reachable top-list domains probed for that algorithm (plus unique-leaf-certificate deduplicated percentages). Because sites can support multiple algorithms, these percentages do not sum to 100%.
 - **Supported PQ Algorithm Combinations (Mutually Exclusive)**: Groups fully probed reachable domains by their exact set of supported PQ algorithms (sums to 100%).
+- **Non-PQ Algorithm Phase-Out**: Separately probes classical key exchange groups (`X25519`, `P-256`, `P-384`, `P-521`) across TLS 1.2/1.3, individual TLS 1.3 cipher suites (`TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256`), and legacy TLS 1.2 cipher families (`TLS 1.2 (ECDHE)` and `TLS 1.2 (Static RSA)`) to measure how widely non-PQ algorithms remain accepted alongside PQ adoption.
 - **Default Negotiated Key Exchange**: Shows what servers negotiate by default during the baseline handshake.
 
 ## Post-Quantum Certificate Signatures

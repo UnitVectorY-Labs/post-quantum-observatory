@@ -34,6 +34,13 @@
   </ul>
   <p><strong>Strict Compliance vs. Observed Readiness:</strong> Strict CNSA 2.0 compliance requires both the <em>presence</em> of the approved algorithms and the <em>absence</em> of non-approved ones—a compliant server must reject TLS 1.2, non-CNSA cipher suites, classical key exchanges, and classical signatures. On the public Internet, enforcing strict exclusivity today would break compatibility with mainstream web browsers. The CNSA 2.0 Readiness table on the <a href="/">Overview</a> page therefore measures <em>observed readiness</em>: whether a domain negotiates <code>TLS 1.3</code> and <code>TLS_AES_256_GCM_SHA384</code> by default, supports <code>ML-KEM-1024</code>, and presents an <code>ML-DSA-87</code> leaf certificate. It does not test whether a server refuses classical or legacy fallbacks, and a server that negotiates <code>TLS_AES_128_GCM_SHA256</code> by default when both AES-128 and AES-256 are offered is not counted as negotiating <code>TLS_AES_256_GCM_SHA384</code>.</p>
 
+  <h2 id="non-pq-phase-out">Non-PQ Algorithm Phase-Out</h2>
+  <p>Transitioning the Internet to post-quantum cryptography has two halves: enabling post-quantum algorithms and eventually retiring classical and legacy ones. Even after a server enables a post-quantum key exchange, it typically continues accepting classical fallbacks for compatibility with older clients. The <strong>Non-PQ Algorithm Phase-Out</strong> section on the <a href="/">Overview</a> page tracks which non-post-quantum algorithms remain accepted when offered individually:</p>
+  <ul>
+    <li><strong>Classical Key Exchange:</strong> Tests individual support for classical elliptic-curve groups (<code>X25519</code>, <code>P-256</code>, <code>P-384</code>, and <code>P-521</code>) across TLS 1.2 and TLS 1.3.</li>
+    <li><strong>Cipher Suites &amp; Legacy Protocols:</strong> Tests individual support for each TLS 1.3 cipher suite (<code>TLS_AES_256_GCM_SHA384</code>, <code>TLS_CHACHA20_POLY1305_SHA256</code>, and 128-bit <code>TLS_AES_128_GCM_SHA256</code>) as well as legacy <code>TLS 1.2 (ECDHE)</code> and <code>TLS 1.2 (Static RSA)</code> cipher families, where post-quantum key exchange is not available.</li>
+  </ul>
+
   <h2>Public Directory Scope</h2>
   <p>The <a href="/domains">Browse</a> directory lists surveyed domains observed supporting post-quantum cryptography, separated into key exchange and certificate signature views. Domains using only classical TLS are tracked in aggregate statistics on the <a href="/">Overview</a> page and can still be viewed directly via <a href="/inspect">Inspect</a>.</p>
 </article>
