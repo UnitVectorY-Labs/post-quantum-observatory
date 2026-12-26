@@ -2,7 +2,7 @@
 # Do not directly edit this file as it will be overwritten by the .gitrepoforge template.
 
 # Name of compile binary for Go executable
-cert-observatory
+post-quantum-observatory
 
 # https://www.toptal.com/developers/gitignore/api/macos
 ### macOS ###
@@ -131,6 +131,3 @@ go.work
 
 ## Additional Ignore Patterns
 .env
-node_modules/
-package.json
-package-lock.json
