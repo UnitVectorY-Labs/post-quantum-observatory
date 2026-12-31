@@ -367,6 +367,9 @@ func buildTLS12ClientHello(host string, suiteIDs []uint16, includeECDHE bool) ([
 }
 
 var standardSigAlgs = []uint16{
+	0x0904, // mldsa44
+	0x0905, // mldsa65
+	0x0906, // mldsa87
 	0x0403, // ecdsa_secp256r1_sha256
 	0x0503, // ecdsa_secp384r1_sha384
 	0x0603, // ecdsa_secp521r1_sha512

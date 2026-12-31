@@ -106,3 +106,45 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+.pqo-stacked-bar {
+  display: flex;
+  height: 0.55rem;
+  background: var(--uvy-sunken);
+  border: 1px solid var(--uvy-border);
+  border-radius: var(--uvy-radius-tag);
+  overflow: hidden;
+}
+
+.pqo-stacked-seg {
+  height: 100%;
+}
+
+.pqo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--uvy-space-3);
+  margin: 0 0 var(--uvy-space-2);
+  font-size: var(--uvy-text-xs);
+  color: var(--uvy-text-muted);
+}
+
+.pqo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pqo-legend-swatch {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+}
+
+.pqo-note {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: var(--uvy-text-xs);
+  color: var(--uvy-text-muted);
+}

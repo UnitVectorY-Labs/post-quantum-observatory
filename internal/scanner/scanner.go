@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"crypto/dsa"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -637,6 +638,14 @@ func ClassifySignatureAlgorithm(cert *x509.Certificate) (string, bool) {
 		return "RSA-SHA1", false
 	case x509.ECDSAWithSHA1:
 		return "ECDSA-SHA1", false
+	case x509.DSAWithSHA1:
+		return "DSA-SHA1", false
+	case x509.DSAWithSHA256:
+		return "DSA-SHA256", false
+	case x509.MD5WithRSA:
+		return "MD5-RSA", false
+	case x509.MD2WithRSA:
+		return "MD2-RSA", false
 	case x509.UnknownSignatureAlgorithm:
 		if oid := extractSigOID(cert.Raw); oid != "" {
 			if name, ok := pqSignatureOIDs[oid]; ok {
@@ -661,6 +670,15 @@ func ClassifyPublicKey(cert *x509.Certificate) (string, int, bool) {
 		return fmt.Sprintf("ECDSA-P%d", bits), bits, false
 	case ed25519.PublicKey:
 		return "Ed25519", 256, false
+	case *dsa.PublicKey:
+		bits := 0
+		if pub.P != nil {
+			bits = pub.P.BitLen()
+		}
+		if bits > 0 {
+			return fmt.Sprintf("DSA-%d", bits), bits, false
+		}
+		return "DSA", 0, false
 	default:
 		// Check SPKI OID for PQ keys (ML-DSA, SLH-DSA, etc.)
 		if oid := extractSPKIOID(cert.RawSubjectPublicKeyInfo); oid != "" {

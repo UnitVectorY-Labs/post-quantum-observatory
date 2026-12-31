@@ -199,23 +199,26 @@ type CNSACriterionRow struct {
 
 // DashboardStats holds all aggregations rendered on the home dashboard.
 type DashboardStats struct {
-	Toplist             ScopeSummary
-	Submissions         ScopeSummary
-	PQAlgorithmSupport  []AlgorithmSupportRow
-	ClassicalKexSupport []AlgorithmSupportRow
-	CipherSuiteSupport  []CipherSupportRow
-	PQCombinations      []KexCombinationRow
-	CNSAReadiness       []CNSACriterionRow
-	KeyExchanges        []BreakdownRow
-	CipherSuites        []BreakdownRow
-	LeafSignatures      []BreakdownRow
-	LeafPublicKeys      []BreakdownRow
-	TLSVersions         []BreakdownRow
-	ErrorBreakdown      []BreakdownRow
-	TopSharedCerts      []SharedCertSummary
-	QueuePending        int
-	PendingKexProbes    int
-	LastScanTime        sql.NullTime
+	Toplist                 ScopeSummary
+	Submissions             ScopeSummary
+	PQAlgorithmSupport      []AlgorithmSupportRow
+	ClassicalKexSupport     []AlgorithmSupportRow
+	CipherSuiteSupport      []CipherSupportRow
+	PQCombinations          []KexCombinationRow
+	CNSAReadiness           []CNSACriterionRow
+	NISTTransitionReadiness []TransitionCriterionRow
+	NISTExposureMatrix      []TransitionExposureRow
+	CATransitionBreakdown   []CATransitionRow
+	KeyExchanges            []BreakdownRow
+	CipherSuites            []BreakdownRow
+	LeafSignatures          []BreakdownRow
+	LeafPublicKeys          []BreakdownRow
+	TLSVersions             []BreakdownRow
+	ErrorBreakdown          []BreakdownRow
+	TopSharedCerts          []SharedCertSummary
+	QueuePending            int
+	PendingKexProbes        int
+	LastScanTime            sql.NullTime
 }
 
 // DomainListFilter filters the public post-quantum browse directory.
@@ -331,6 +334,7 @@ type DomainDetail struct {
 	CipherSupport       []DomainCipherSupport
 	Certificates        []CertDetail
 	History             []DomainHistoryItem
+	Transition          *DomainTransitionSummary
 }
 
 // ComputeBackoff calculates the next scan time for a failed scan so unreachable
@@ -1401,6 +1405,18 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 		return nil, err
 	}
 
+	// USG / NIST Dec 30, 2026 accelerated transition readiness & 2027 exposure matrix
+	stats.NISTTransitionReadiness, stats.NISTExposureMatrix, err = r.queryNISTTransitionReadiness(ctx, stats.Toplist.ReachableDomains, stats.Toplist.UniqueLeafCerts)
+	if err != nil {
+		return nil, err
+	}
+
+	// Certificate authority leaf & intermediate <384-bit ECC breakdown
+	stats.CATransitionBreakdown, err = r.queryCATransitionBreakdown(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	// Default negotiated key exchange breakdown (baseline handshake)
 	stats.KeyExchanges, err = r.queryBreakdown(ctx, `
 		SELECT p.key_exchange, p.kex_pq_class, COUNT(*), COUNT(DISTINCT d.current_leaf_cert_hash)
@@ -1456,6 +1472,9 @@ func (r *Repository) GetDashboardStats(ctx context.Context) (*DashboardStats, er
 	`, stats.Toplist.ReachableDomains, stats.Toplist.UniqueLeafCerts)
 	if err != nil {
 		return nil, err
+	}
+	for i := range stats.LeafPublicKeys {
+		stats.LeafPublicKeys[i].PQClass = scanner.ClassifyCertKeyNISTStatus(stats.LeafPublicKeys[i].Label, 0, false)
 	}
 
 	// TLS versions breakdown
@@ -2206,6 +2225,8 @@ func (r *Repository) GetDomainDetail(ctx context.Context, host string) (*DomainD
 		hi.SupportedPQKex = []string(hSup)
 		d.History = append(d.History, hi)
 	}
+
+	d.Transition = ComputeDomainTransitionSummary(d)
 
 	return d, nil
 }

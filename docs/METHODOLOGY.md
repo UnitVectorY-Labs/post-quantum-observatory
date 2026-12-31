@@ -24,7 +24,24 @@ Post Quantum Observatory therefore uses a two-stage, rate-paced approach:
 
 ## Post-Quantum Certificate Signatures
 
-The scanner inspects every certificate in the peer-presented chain and classifies both the signature algorithm and public key algorithm, supporting classical algorithms (`RSA`, `RSA-PSS`, `ECDSA`, `Ed25519`) as well as NIST post-quantum algorithms (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, and `SLH-DSA` via OID detection).
+The scanner inspects every certificate in the peer-presented chain and classifies both the signature algorithm and public key algorithm, supporting classical algorithms (`RSA`, `RSA-PSS`, `ECDSA`, `Ed25519`, `DSA`) as well as NIST post-quantum algorithms (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, and `SLH-DSA` via OID detection).
+
+## USG / NIST Accelerated Cryptographic Transition (December 2026)
+
+On December 30, 2026, ODNI, ONCD, NSA, CISA, and NIST published the [USG Follow-Up Joint Statement on Post-Quantum Cryptography](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4687735/usg-follow-up-joint-statement-on-post-quantum-cryptography/) ([NIST co-publication](https://www.nist.gov/news-events/news/2026/12/usg-follow-joint-statement-post-quantum-cryptography)) alongside NIST's updated [Cryptographic Algorithm Transitions](https://csrc.nist.gov/projects/crypto-transitions) schedule (tracking SP 800-131A Rev. 3).
+
+| Transition Tier | TLS Key Exchange & Protocol | X.509 Certificates | Effective Timeline |
+| :--- | :--- | :--- | :--- |
+| **PQ Approved** | `ML-KEM` (`ML-KEM-1024`, hybrid `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) | `ML-DSA-44/65/87`, `SLH-DSA` | Acceptable (no end date) |
+| **Interim · Through 2028** | `P-384`, `P-521` | `ECDSA-P384`, `ECDSA-P521`, `Ed448`, `RSA ≥ 2048` (SHA-256/384/512) | Acceptable through Dec 31, 2028; Deprecated 2029–2032; Disallowed Jan 1, 2033 |
+| **Deprecated · Post-2027** | Standalone `X25519`, `P-256`, `P-224` | `ECDSA-P256`, `ECDSA-P224`, `Ed25519` | Deprecated Dec 30, 2026; Disallowed after Dec 31, 2027 |
+| **Disallowed** | `TLS 1.2 (Static RSA)` (non-SP 800-56B), `TLS 1.0/1.1` | `DSA`, `RSA < 2048`, `ECDSA-P192`, `SHA-1` / `MD5` signatures | Disallowed immediately |
+
+Key classification rules applied on the dashboard and per-domain views:
+
+- **Hybrid ML-KEM Carve-Out**: NIST explicitly permits deprecated classical curves (`X25519`, `P-256`) after December 31, 2027 when used as one component inside an approved composite (hybrid) key establishment paired with `ML-KEM`. Hybrid PQ key exchanges are therefore classified as `PQ Approved`, while standalone `X25519` and `P-256` fallbacks are tracked as `Deprecated · Post-2027`.
+- **Full Presented Chain Inspection**: Intermediate certificates in `chains.cert_hashes` are evaluated alongside leaf certificates for `<384-bit` elliptic curves (`ECDSA-P256`, `ECDSA-P224`, `Ed25519`) so both leaf-level and CA-intermediate exposure are visible.
+- **Certificate Authority Distribution**: Aggregates the top certificate authorities by leaf key type (`ECDSA-P256`, `ECDSA-P384`/`P-521`, `RSA ≥ 2048`) and non-leaf `<384-bit` ECC intermediate prevalence.
 
 ## NSA CNSA 2.0 Readiness
 
