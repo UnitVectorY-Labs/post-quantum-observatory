@@ -71,6 +71,11 @@ func TestHomeAndAboutRenderCNSA2(t *testing.T) {
 		t.Fatalf("render home.html failed: %v", err)
 	}
 	homeHTML := homeBuf.String()
+	_, afterTheme, _ := strings.Cut(homeHTML, `id="theme"`)
+	themeButton, _, found := strings.Cut(afterTheme, "</button>")
+	if !found || !strings.Contains(themeButton, `data-icon="moon"`) || !strings.Contains(themeButton, `data-icon="sun"`) {
+		t.Fatal("theme button must provide both icons required by uvy.js")
+	}
 	for _, want := range []string{
 		"USG / NIST Accelerated Transition Readiness",
 		"Dec 31, 2027 Exposure Matrix",
