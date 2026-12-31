@@ -139,6 +139,124 @@
   </section>
   {{end}}
 
+  {{if .NISTTransitionReadiness}}
+  <section class="uvy-panel" id="usg-nist-2026">
+    <div class="uvy-panel__header">
+      <h2>USG / NIST Accelerated Transition Readiness</h2>
+      <a class="uvy-button uvy-button--quiet uvy-button--small" href="/about#usg-nist-2026">Dec 2026 guidance</a>
+    </div>
+    <p class="uvy-hint">Tracks adoption against the December 30, 2026 USG Follow-Up Joint Statement and NIST Cryptographic Algorithm Transitions schedule, which immediately deprecates standalone &lt;384-bit prime-field elliptic curves (<code>P-256</code>, <code>X25519</code>, <code>Ed25519</code>; disallowed after December 31, 2027), retains <code>P-384</code>, <code>P-521</code>, and <code>RSA ≥ 2048</code> as an interim bridge through December 31, 2028, and permits <code>X25519</code>/<code>P-256</code> inside hybrid <code>ML-KEM</code> key exchanges.</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="USG and NIST accelerated transition readiness">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Transition Criterion</th>
+            <th>Standard / Scope</th>
+            <th class="num">Domains</th>
+            <th class="num">Unique Certs</th>
+            <th class="pqo-bar-cell">Readiness</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .NISTTransitionReadiness}}
+          <tr>
+            <td>{{if eq .Key "combined_2027"}}<strong>{{.Requirement}}</strong>{{else}}{{.Requirement}}{{end}}</td>
+            <td class="pqo-mono">{{.Guidance}}</td>
+            <td class="num">{{.DomainCount}} <span class="pqo-sub">{{pct .DomainPct}}</span></td>
+            <td class="num">{{.UniqueCerts}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+            <td class="pqo-bar-cell">
+              <div class="pqo-bar-track">
+                <div class="pqo-bar-fill {{nistBarClass .StatusClass}}" style="width: {{barWidth .DomainPct}}"></div>
+              </div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    {{if .NISTExposureMatrix}}
+    <div class="pqo-subsection">
+      <h3 class="pqo-subhead">Dec 31, 2027 Exposure Matrix (Default KEX × Leaf Certificate)</h3>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="2027 exposure matrix">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Posture</th>
+              <th class="num">Domains</th>
+              <th class="num">Unique Certs</th>
+              <th class="pqo-bar-cell">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .NISTExposureMatrix}}
+            <tr>
+              <td>
+                <span class="uvy-status {{nistBadgeClass .StatusClass}}">{{.Label}}</span>
+                <span class="pqo-note">{{.Description}}</span>
+              </td>
+              <td class="num">{{.DomainCount}} <span class="pqo-sub">{{pct .DomainPct}}</span></td>
+              <td class="num">{{.UniqueCerts}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-bar-track">
+                  <div class="pqo-bar-fill {{nistBarClass .StatusClass}}" style="width: {{barWidth .DomainPct}}"></div>
+                </div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{end}}
+
+    {{if .CATransitionBreakdown}}
+    <div class="pqo-subsection">
+      <h3 class="pqo-subhead">Certificate Authority Key Distribution (Top Issuers)</h3>
+      <div class="pqo-legend" aria-label="Key type legend">
+        <span class="pqo-legend-item"><span class="pqo-legend-swatch pqo-bar-fill--warn"></span>ECDSA-P256 (Disallowed post-2027)</span>
+        <span class="pqo-legend-item"><span class="pqo-legend-swatch pqo-bar-fill--pq"></span>ECDSA-P384 / P-521 (Interim)</span>
+        <span class="pqo-legend-item"><span class="pqo-legend-swatch pqo-bar-fill--hybrid"></span>RSA ≥ 2048 (Interim)</span>
+      </div>
+      <div class="table-wrap" role="region" tabindex="0" aria-label="Certificate authority key distribution">
+        <table class="uvy-table--compact">
+          <thead>
+            <tr>
+              <th>Issuer Org</th>
+              <th class="num">Domains</th>
+              <th class="num">P-256 Leaf</th>
+              <th class="num">P-384 / P-521</th>
+              <th class="num">RSA ≥ 2048</th>
+              <th class="num">P-256 Interm.</th>
+              <th class="pqo-bar-cell">Leaf Mix</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .CATransitionBreakdown}}
+            <tr>
+              <td>{{.IssuerOrg}}</td>
+              <td class="num">{{.DomainCount}}</td>
+              <td class="num">{{.P256Count}} <span class="pqo-sub">{{pct .P256Pct}}</span></td>
+              <td class="num">{{.P384Count}} <span class="pqo-sub">{{pct .P384Pct}}</span></td>
+              <td class="num">{{.RSACount}} <span class="pqo-sub">{{pct .RSAPct}}</span></td>
+              <td class="num">{{.NonLeafP256Count}} <span class="pqo-sub">{{pct .NonLeafP256Pct}}</span></td>
+              <td class="pqo-bar-cell">
+                <div class="pqo-stacked-bar">
+                  <div class="pqo-stacked-seg pqo-bar-fill--warn" style="width: {{barWidth .P256Pct}}"></div>
+                  <div class="pqo-stacked-seg pqo-bar-fill--pq" style="width: {{barWidth .P384Pct}}"></div>
+                  <div class="pqo-stacked-seg pqo-bar-fill--hybrid" style="width: {{barWidth .RSAPct}}"></div>
+                </div>
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
   {{if .CNSAReadiness}}
   <section class="uvy-panel">
     <div class="uvy-panel__header">
@@ -201,9 +319,10 @@
           </thead>
           <tbody>
             {{range .ClassicalKexSupport}}
+            {{$nist := kexNISTStatus .Algorithm .PQClass}}
             <tr>
               <td class="pqo-mono">{{.Algorithm}}</td>
-              <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
+              <td><span class="uvy-status {{nistBadgeClass $nist}}">{{nistLabel $nist}}</span></td>
               <td class="num">
                 {{.SupportedCount}} <span class="pqo-sub">{{pct .SupportPct}}</span>
               </td>
@@ -212,7 +331,7 @@
               </td>
               <td class="pqo-bar-cell">
                 <div class="pqo-bar-track">
-                  <div class="pqo-bar-fill pqo-bar-fill--warn" style="width: {{barWidth .SupportPct}}"></div>
+                  <div class="pqo-bar-fill {{nistBarClass $nist}}" style="width: {{barWidth .SupportPct}}"></div>
                 </div>
               </td>
             </tr>
@@ -263,45 +382,89 @@
   </section>
   {{end}}
 
-  <div class="pqo-grid-2">
-    <section class="uvy-panel">
-      <div class="uvy-panel__header">
-        <h2>Default Negotiated Key Exchange</h2>
-      </div>
-      {{if .KeyExchanges}}
-      <div class="table-wrap" role="region" tabindex="0" aria-label="Default negotiated key exchange breakdown">
-        <table class="uvy-table--compact">
-          <thead>
-            <tr>
-              <th>Negotiated Group</th>
-              <th>Class</th>
-              <th class="num">Domains</th>
-              <th class="num">Unique Certs</th>
-              <th class="pqo-bar-cell">Share</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{range .KeyExchanges}}
-            <tr>
-              <td class="pqo-mono">{{.Label}}</td>
-              <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
-              <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
-              <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
-              <td class="pqo-bar-cell">
-                <div class="pqo-bar-track">
-                  <div class="pqo-bar-fill {{if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "hybrid_pq"}}pqo-bar-fill--hybrid{{else if eq .PQClass "legacy"}}pqo-bar-fill--danger{{end}}" style="width: {{barWidth .Percent}}"></div>
-                </div>
-              </td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}
-      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
-      {{end}}
-    </section>
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Default Negotiated Key Exchange</h2>
+    </div>
+    {{if .KeyExchanges}}
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Default negotiated key exchange breakdown">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Negotiated Group</th>
+            <th>Class / NIST Transition</th>
+            <th class="num">Domains</th>
+            <th class="num">Unique Certs</th>
+            <th class="pqo-bar-cell">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .KeyExchanges}}
+          {{$nist := kexNISTStatus .Label .PQClass}}
+          <tr>
+            <td class="pqo-mono">{{.Label}}</td>
+            <td>
+              {{if or (eq .PQClass "pure_pq") (eq .PQClass "hybrid_pq")}}
+              <span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span>
+              {{else}}
+              <span class="uvy-status {{nistBadgeClass $nist}}">{{nistLabel $nist}}</span>
+              {{end}}
+            </td>
+            <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
+            <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+            <td class="pqo-bar-cell">
+              <div class="pqo-bar-track">
+                <div class="pqo-bar-fill {{if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "hybrid_pq"}}pqo-bar-fill--hybrid{{else}}{{nistBarClass $nist}}{{end}}" style="width: {{barWidth .Percent}}"></div>
+              </div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
+    {{end}}
+  </section>
 
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>Leaf Public Keys</h2>
+    </div>
+    {{if .LeafPublicKeys}}
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Leaf public key breakdown">
+      <table class="uvy-table--compact">
+        <thead>
+          <tr>
+            <th>Public Key</th>
+            <th>NIST Transition</th>
+            <th class="num">Domains</th>
+            <th class="num">Unique Certs</th>
+            <th class="pqo-bar-cell">Distribution</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .LeafPublicKeys}}
+          {{$keyNIST := certKeyNISTStatus .Label 0 false}}
+          <tr>
+            <td class="pqo-mono">{{.Label}}</td>
+            <td><span class="uvy-status {{nistBadgeClass $keyNIST}}">{{nistLabel $keyNIST}}</span></td>
+            <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
+            <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
+            <td class="pqo-bar-cell">
+              <div class="pqo-bar-track"><div class="pqo-bar-fill {{nistBarClass $keyNIST}}" style="width: {{barWidth .Percent}}"></div></div>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
+    {{end}}
+  </section>
+
+  <div class="pqo-grid-2">
     <section class="uvy-panel">
       <div class="uvy-panel__header">
         <h2>Leaf Certificate Signatures</h2>
@@ -320,50 +483,18 @@
           </thead>
           <tbody>
             {{range .LeafSignatures}}
+            {{$sigNIST := certSigNISTStatus .Label (or (eq .PQClass "pure_pq") (eq .PQClass "partial_pq"))}}
             <tr>
-              <td class="pqo-mono">{{.Label}}</td>
+              <td class="pqo-mono">
+                {{.Label}}
+                {{if eq $sigNIST "disallowed"}}<span class="uvy-status uvy-status--danger">Disallowed</span>{{else if eq $sigNIST "pq_approved"}}<span class="uvy-status uvy-status--ok">PQ Approved</span>{{end}}
+              </td>
               <td class="num">{{.Count}} <span class="pqo-sub">{{pct .Percent}}</span></td>
               <td class="num">{{.UniqueCert}} <span class="pqo-sub">{{pct .CertPct}}</span></td>
               <td class="pqo-bar-cell">
                 <div class="pqo-bar-track">
-                  <div class="pqo-bar-fill {{if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "partial_pq"}}pqo-bar-fill--hybrid{{end}}" style="width: {{barWidth .Percent}}"></div>
+                  <div class="pqo-bar-fill {{if eq $sigNIST "disallowed"}}pqo-bar-fill--danger{{else if eq .PQClass "pure_pq"}}pqo-bar-fill--pq{{else if eq .PQClass "partial_pq"}}pqo-bar-fill--hybrid{{end}}" style="width: {{barWidth .Percent}}"></div>
                 </div>
-              </td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
-      {{else}}
-      <div class="uvy-empty"><p>No survey results recorded yet.</p></div>
-      {{end}}
-    </section>
-  </div>
-
-  <div class="pqo-grid-2">
-    <section class="uvy-panel">
-      <div class="uvy-panel__header">
-        <h2>Leaf Public Keys</h2>
-      </div>
-      {{if .LeafPublicKeys}}
-      <div class="table-wrap" role="region" tabindex="0" aria-label="Leaf public key breakdown">
-        <table class="uvy-table--compact">
-          <thead>
-            <tr>
-              <th>Public Key</th>
-              <th class="num">Domains</th>
-              <th class="num">Share</th>
-              <th class="pqo-bar-cell">Distribution</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{range .LeafPublicKeys}}
-            <tr>
-              <td class="pqo-mono">{{.Label}}</td>
-              <td class="num">{{.Count}}</td>
-              <td class="num">{{pct .Percent}}</td>
-              <td class="pqo-bar-cell">
-                <div class="pqo-bar-track"><div class="pqo-bar-fill" style="width: {{barWidth .Percent}}"></div></div>
               </td>
             </tr>
             {{end}}

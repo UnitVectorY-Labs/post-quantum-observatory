@@ -73,6 +73,45 @@
     {{end}}
   </section>
 
+  {{if .Transition}}
+  <section class="uvy-panel">
+    <div class="uvy-panel__header">
+      <h2>USG / NIST Transition Assessment</h2>
+      <div class="pqo-alg-list">
+        <span class="uvy-status {{nistBadgeClass .Transition.OverallStatus}}">{{.Transition.OverallLabel}}</span>
+        <a class="uvy-button uvy-button--quiet uvy-button--small" href="/about#usg-nist-2026">Dec 2026 guidance</a>
+      </div>
+    </div>
+    <dl class="uvy-kv">
+      <dt>Default Key Exchange</dt>
+      <dd>
+        <span class="uvy-status {{nistBadgeClass .Transition.DefaultKexStatus}}">{{nistLabel .Transition.DefaultKexStatus}}</span>
+        <span class="pqo-note">{{.Transition.DefaultKexNote}}</span>
+      </dd>
+      <dt>Classical KEX Fallbacks</dt>
+      <dd>
+        <span class="uvy-status {{nistBadgeClass .Transition.KexFallbackStatus}}">{{if eq .Transition.KexFallbackStatus "pq_approved"}}Disabled{{else if eq .Transition.KexFallbackStatus "deprecated_2027"}}&lt;384-bit ECC Accepted{{else}}Pending{{end}}</span>
+        <span class="pqo-note">{{.Transition.KexFallbackNote}}</span>
+      </dd>
+      <dt>Leaf Certificate</dt>
+      <dd>
+        <span class="uvy-status {{nistBadgeClass .Transition.LeafCertStatus}}">{{nistLabel .Transition.LeafCertStatus}}</span>
+        <span class="pqo-note">{{.Transition.LeafCertNote}}</span>
+      </dd>
+      <dt>Presented Chain</dt>
+      <dd>
+        <span class="uvy-status {{nistBadgeClass .Transition.ChainStatus}}">{{nistLabel .Transition.ChainStatus}}</span>
+        <span class="pqo-note">{{.Transition.ChainNote}}</span>
+      </dd>
+      <dt>Legacy Transport</dt>
+      <dd>
+        <span class="uvy-status {{nistBadgeClass .Transition.LegacyTransportStatus}}">{{if eq .Transition.LegacyTransportStatus "pq_approved"}}Clean{{else if eq .Transition.LegacyTransportStatus "disallowed"}}Disallowed Accepted{{else}}Pending{{end}}</span>
+        <span class="pqo-note">{{.Transition.LegacyTransportNote}}</span>
+      </dd>
+    </dl>
+  </section>
+  {{end}}
+
   {{if .KexSupport}}
   <section class="uvy-panel">
     <div class="uvy-panel__header">
@@ -120,7 +159,7 @@
           <thead>
             <tr>
               <th>Algorithm</th>
-              <th>Class</th>
+              <th>NIST Transition</th>
               <th>Status</th>
               <th>HRR</th>
               <th>Last Checked</th>
@@ -128,9 +167,10 @@
           </thead>
           <tbody>
             {{range .ClassicalKexSupport}}
+            {{$nist := kexNISTStatus .Algorithm .PQClass}}
             <tr>
               <td class="pqo-mono">{{.Algorithm}}</td>
-              <td><span class="uvy-status {{kexBadgeClass .PQClass}}">{{kexLabel .PQClass}}</span></td>
+              <td><span class="uvy-status {{nistBadgeClass $nist}}">{{nistLabel $nist}}</span></td>
               <td>
                 <span class="uvy-status {{probeStatusBadgeClass .Status}}">{{probeStatusLabel .Status}}</span>
               </td>
@@ -191,18 +231,21 @@
             <th>Issuer</th>
             <th>Public Key</th>
             <th>Signature Algorithm</th>
+            <th>NIST Transition</th>
             <th class="num">SANs</th>
             <th>Valid Until</th>
           </tr>
         </thead>
         <tbody>
           {{range .Certificates}}
+          {{$certNIST := certNISTStatus .PublicKeyAlg .PublicKeyBits .IsPQKey .SignatureAlg .IsPQSig}}
           <tr>
             <td class="num">{{.Position}}</td>
             <td class="pqo-mono">{{if .SubjectCN}}{{.SubjectCN}}{{else}}&lt;none&gt;{{end}}<span class="pqo-sub">{{shortHash .CertHashHex}}</span></td>
             <td>{{if .IssuerOrg}}{{.IssuerOrg}}{{else}}{{.IssuerCN}}{{end}}</td>
             <td class="pqo-mono">{{.PublicKeyAlg}}{{if .IsPQKey}} <span class="uvy-status uvy-status--ok">PQ</span>{{end}}</td>
             <td class="pqo-mono">{{.SignatureAlg}}{{if .IsPQSig}} <span class="uvy-status uvy-status--ok">PQ</span>{{end}}</td>
+            <td><span class="uvy-status {{nistBadgeClass $certNIST}}">{{nistLabel $certNIST}}</span></td>
             <td class="num">{{.SANCount}}</td>
             <td class="pqo-mono">{{fmtDate .NotAfter}}</td>
           </tr>

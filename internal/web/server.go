@@ -216,7 +216,7 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 			case scanner.CipherCategoryTLS12ECDHE:
 				return "TLS 1.2 · Classical"
 			case scanner.CipherCategoryTLS12RSA:
-				return "TLS 1.2 · Legacy RSA"
+				return "Disallowed · Static RSA"
 			default:
 				return c
 			}
@@ -248,6 +248,60 @@ func NewServer(repo *db.Repository, cfg Config, logger *slog.Logger) (*Server, e
 			default:
 				return ""
 			}
+		},
+		"nistBadgeClass": func(st string) string {
+			switch st {
+			case scanner.NISTStatusPQApproved:
+				return "uvy-status--ok"
+			case scanner.NISTStatusInterim2028:
+				return "uvy-status--info"
+			case scanner.NISTStatusDeprecated2027:
+				return "uvy-status--warn"
+			case scanner.NISTStatusDisallowed:
+				return "uvy-status--danger"
+			default:
+				return ""
+			}
+		},
+		"nistLabel": func(st string) string {
+			switch st {
+			case scanner.NISTStatusPQApproved:
+				return "PQ Approved"
+			case scanner.NISTStatusInterim2028:
+				return "Interim · Through 2028"
+			case scanner.NISTStatusDeprecated2027:
+				return "Deprecated · Post-2027"
+			case scanner.NISTStatusDisallowed:
+				return "Disallowed"
+			default:
+				return "Unknown"
+			}
+		},
+		"nistBarClass": func(st string) string {
+			switch st {
+			case scanner.NISTStatusPQApproved:
+				return "pqo-bar-fill--pq"
+			case scanner.NISTStatusInterim2028:
+				return "pqo-bar-fill--hybrid"
+			case scanner.NISTStatusDeprecated2027:
+				return "pqo-bar-fill--warn"
+			case scanner.NISTStatusDisallowed:
+				return "pqo-bar-fill--danger"
+			default:
+				return ""
+			}
+		},
+		"kexNISTStatus": func(alg, pqClass string) string {
+			return scanner.ClassifyKexNISTStatus(alg, pqClass)
+		},
+		"certKeyNISTStatus": func(keyAlg string, keyBits int, isPQKey bool) string {
+			return scanner.ClassifyCertKeyNISTStatus(keyAlg, keyBits, isPQKey)
+		},
+		"certSigNISTStatus": func(sigAlg string, isPQSig bool) string {
+			return scanner.ClassifyCertSigNISTStatus(sigAlg, isPQSig)
+		},
+		"certNISTStatus": func(keyAlg string, keyBits int, isPQKey bool, sigAlg string, isPQSig bool) string {
+			return scanner.ClassifyCertNISTStatus(keyAlg, keyBits, isPQKey, sigAlg, isPQSig)
 		},
 		"joinAlgs": func(algs []string) string {
 			if len(algs) == 0 {
